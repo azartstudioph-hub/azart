@@ -204,10 +204,21 @@ function cleanProfile_(input, partial) {
     if (!out.kindergarten) fail_('BAD_KINDERGARTEN', 'Оберіть садочок');
   }
   if (has('groupName')) {
-    out.groupName = str_(input.groupName, AZART.LIMITS.maxGroupName).replace(/\s+/g, ' ').trim();
-    if (!out.groupName) fail_('BAD_GROUP', 'Вкажіть групу');
+    // номер групи зі списку: 1…кількість груп садочка
+    var g = str_(input.groupName, AZART.LIMITS.maxGroupName).trim();
+    if (!g) fail_('BAD_GROUP', 'Оберіть групу');
+    if (!/^\d{1,2}$/.test(g)) fail_('BAD_GROUP', 'Оберіть номер групи зі списку');
+    var max = groupCount_(has('kindergarten') ? out.kindergarten : '');
+    if (Number(g) < 1 || Number(g) > max) fail_('BAD_GROUP', 'Оберіть номер групи зі списку');
+    out.groupName = String(Number(g));
   }
   return out;
+}
+
+/** Скільки груп у садочку (для невідомого — запас). */
+function groupCount_(kindergarten) {
+  var n = AZART.KINDERGARTEN_GROUPS[kindergarten];
+  return n ? Number(n) : AZART.KINDERGARTEN_GROUPS_OTHER;
 }
 
 function assertFree_(users, field, value, exceptId, code, message) {

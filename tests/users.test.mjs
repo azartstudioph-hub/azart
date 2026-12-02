@@ -8,7 +8,7 @@ const { createGas, devCredential } = require('../dev/gas-emulator.js');
 const { seed } = require('../dev/seed.js');
 
 const DAY = 24 * 3600 * 1000;
-const PROFILE = { name: 'Олена Коваленко', phone: '063 123 45 67', email: 'Olena@Example.com', kindergarten: 'Сад 1', groupName: 'Сонечко' };
+const PROFILE = { name: 'Олена Коваленко', phone: '063 123 45 67', email: 'Olena@Example.com', kindergarten: 'Сад 1', groupName: '5' };
 
 function gas() {
   const g = createGas({ props: { GOOGLE_CLIENT_ID: 'dev-client-id' } });
@@ -45,6 +45,12 @@ test('реєстрація: перевірка полів і пароля', () =
   assert.equal(code(reg({ email: 'not-an-email' })), 'BAD_EMAIL');
   assert.equal(code(reg({ kindergarten: ' ' })), 'BAD_KINDERGARTEN');
   assert.equal(code(reg({ groupName: '' })), 'BAD_GROUP');
+  // номер групи: Сад 1 — 1…13, Сад 7 — 1…16, інший — 1…20
+  assert.equal(code(reg({ groupName: 'Сонечко' })), 'BAD_GROUP');
+  assert.equal(code(reg({ groupName: '0' })), 'BAD_GROUP');
+  assert.equal(code(reg({ groupName: '14' })), 'BAD_GROUP');
+  assert.equal(code(reg({ kindergarten: 'Сад 7', groupName: '17' })), 'BAD_GROUP');
+  assert.equal(code(reg({ kindergarten: 'Сад 12', groupName: '21' })), 'BAD_GROUP');
   assert.equal(code(reg({}, 'short')), 'WEAK_PASSWORD');
 });
 
@@ -118,8 +124,8 @@ test('профіль: часткова зміна, зайнятий телефо
   const { call, reg } = gas();
   const a = ok(reg());
   ok(reg({ phone: '0501112233', email: 'b@example.com' }));
-  const u = ok(call('userUpdate', { utoken: a.token, profile: { groupName: '  Зірочка  ' } })).user;
-  assert.equal(u.groupName, 'Зірочка');
+  const u = ok(call('userUpdate', { utoken: a.token, profile: { groupName: ' 07 ' } })).user;
+  assert.equal(u.groupName, '7');
   assert.equal(u.name, 'Олена Коваленко');
   assert.equal(code(call('userUpdate', { utoken: a.token, profile: { phone: '050 111 22 33' } })), 'PHONE_TAKEN');
   assert.equal(code(call('userUpdate', { utoken: a.token, profile: { name: '' } })), 'BAD_NAME');
@@ -131,7 +137,7 @@ test('Google: новий акаунт неповний, після заповн�
   assert.equal(d.created, true);
   assert.deepEqual({ email: d.user.email, google: d.user.google, complete: d.user.complete, hasPassword: d.user.hasPassword },
     { email: 'mama@gmail.com', google: true, complete: false, hasPassword: false });
-  const u = ok(call('userUpdate', { utoken: d.token, profile: { phone: '0671234567', kindergarten: 'Сад 7', groupName: 'Бджілка', email: '' } })).user;
+  const u = ok(call('userUpdate', { utoken: d.token, profile: { phone: '0671234567', kindergarten: 'Сад 7', groupName: '16', email: '' } })).user;
   assert.equal(u.complete, true);
   assert.equal(u.email, 'mama@gmail.com', 'пошту Google не прибрати');
   const again = ok(google('mama@gmail.com', { sub: 'g-111' }));

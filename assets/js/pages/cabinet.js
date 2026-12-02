@@ -83,7 +83,6 @@ function securityCard(u) {
   });
   return h('section', { class: 'acc-box' },
     h('div', { class: 'acc-box-head' }, h('h2', null, t('acc.security'))),
-    h('p', { class: 'acc-note' }, t('acc.staySigned')),
     u.google ? h('p', { class: 'acc-note' }, icon('check', 16), ' ', t('acc.googleLinked')) : null,
     h('button', { class: 'btn btn-outline btn-block', type: 'button', onclick: () => { editing = 'password'; render(u); } }, icon('key', 18), h('span', null, u.hasPassword ? t('acc.changePass') : t('acc.setPass'))),
     out, outAll);

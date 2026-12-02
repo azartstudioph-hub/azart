@@ -10,12 +10,12 @@ test.after(async () => { await browser.close(); await app.close(); });
 const tok = () => app.seeded.token;
 const noErrors = (page) => page.errors.filter((e) => !/401|403|UNAUTH/.test(e));
 
-async function fillProfile(page, { name, phone, email, kg = 'Сад 7', group = 'Сонечко' }) {
+async function fillProfile(page, { name, phone, email, kg = 'Сад 7', group = '12' }) {
   if (name !== undefined) await page.fill('input[name=name]', name);
   if (phone !== undefined) await page.fill('input[name=tel]', phone);
   if (email !== undefined) await page.fill('input[name=email]', email);
   await page.selectOption('select[name=kindergarten]', kg);
-  await page.fill('input[name=group]', group);
+  await page.selectOption('select[name=group]', group);
 }
 
 test('реєстрація з кнопкою «Згенерувати» → кабінет; вхід лишається після перезапуску; вихід і вхід за телефоном', async () => {
@@ -26,7 +26,18 @@ test('реєстрація з кнопкою «Згенерувати» → ка
   await page.waitForSelector('.acc-card');
   assert.match(page.url(), /login\.html\?next=index\.html/);
   await page.click('.acc-tab:has-text("Реєстрація")');
-  await page.waitForSelector('input[name=group]');
+  await page.waitForSelector('select[name=group]');
+
+  // номер групи — спадним списком: без садочка неактивний, Сад 1 — 1…13, Сад 7 — 1…16
+  assert.equal(await page.locator('select[name=group]').isDisabled(), true);
+  await page.selectOption('select[name=kindergarten]', 'Сад 1');
+  assert.equal(await page.locator('select[name=group] option').count(), 14);
+  await page.selectOption('select[name=group]', '13');
+  await page.selectOption('select[name=kindergarten]', 'Сад 7');
+  assert.equal(await page.locator('select[name=group] option').count(), 17);
+  assert.equal(await page.inputValue('select[name=group]'), '13', 'обраний номер лишається, якщо він є в новому садочку');
+  await page.selectOption('select[name=group]', '');
+  assert.doesNotMatch(await page.locator('.acc-card').textContent(), /Лінь вигадувати/);
 
   // порожня форма — помилки на полях
   await page.click('form button[type=submit]');
@@ -87,19 +98,20 @@ test('Google: новий акаунт — дозаповнити телефон,
   assert.equal(await page.inputValue('input[name=name]'), 'Ірина Мельник');
   assert.equal(await page.inputValue('input[name=email]'), 'mama.g@gmail.com');
   assert.equal(await page.locator('input[name=email]').isDisabled(), true);
-  await fillProfile(page, { phone: '0671112233', kg: 'Сад 1', group: 'Бджілка' });
+  await fillProfile(page, { phone: '0671112233', kg: 'Сад 1', group: '13' });
   await page.click('form button[type=submit]');
   await page.waitForURL(/cabinet\.html/);
   await page.waitForSelector('.acc-box');
   assert.match(await page.locator('body').textContent(), /Вхід через Google підключено/);
   assert.match(await page.locator('body').textContent(), /Задати пароль/);
+  assert.doesNotMatch(await page.locator('body').textContent(), /Вхід подовжується/);
   assert.deepEqual(noErrors(page), []);
   await page.context().close();
 });
 
 test('забули пароль: код із листа → новий пароль → кабінет', async () => {
   const page = await newPage(browser);
-  const reg = app.gas.post({ action: 'userRegister', profile: { name: 'Тест Відновлення', phone: '0931112233', email: 'reset.e2e@example.com', kindergarten: 'Сад 1', groupName: 'Зірочка' }, password: 'old-password-1' });
+  const reg = app.gas.post({ action: 'userRegister', profile: { name: 'Тест Відновлення', phone: '0931112233', email: 'reset.e2e@example.com', kindergarten: 'Сад 1', groupName: '3' }, password: 'old-password-1' });
   assert.ok(reg.ok);
   await page.goto(`${app.url}/login.html#forgot`);
   await page.fill('input[type=email]', 'reset.e2e@example.com');
@@ -118,7 +130,7 @@ test('забули пароль: код із листа → новий паро�
 });
 
 test('бланк замовлення підставляє ім\'я й телефон з акаунта', async () => {
-  const d = app.gas.post({ action: 'userRegister', profile: { name: 'Марія Шевченко', phone: '0661234567', email: '', kindergarten: 'Сад 1', groupName: 'Зайчики' }, password: 'maria-pass-1' }).data;
+  const d = app.gas.post({ action: 'userRegister', profile: { name: 'Марія Шевченко', phone: '0661234567', email: '', kindergarten: 'Сад 1', groupName: '4' }, password: 'maria-pass-1' }).data;
   const page = await newPage(browser);
   await page.addInitScript((s) => localStorage.setItem('azart_user', JSON.stringify(s)), { token: d.token, expiresAt: d.expiresAt, user: d.user, checkedAt: Date.now() });
   const albumId = app.seeded.albums.a1.id;
@@ -132,7 +144,7 @@ test('бланк замовлення підставляє ім\'я й теле�
 });
 
 test('адмінка: «Користувачі» — пошук і тимчасовий пароль', async () => {
-  app.gas.post({ action: 'userRegister', profile: { name: 'Адмін Тест', phone: '0951234567', email: '', kindergarten: 'Сад 7', groupName: 'Ромашка' }, password: 'admin-test-1' });
+  app.gas.post({ action: 'userRegister', profile: { name: 'Адмін Тест', phone: '0951234567', email: '', kindergarten: 'Сад 7', groupName: '15' }, password: 'admin-test-1' });
   const page = await newPage(browser, { admin: tok() });
   await page.goto(`${app.url}/admin.html`);
   await page.waitForSelector('.adm-card');
@@ -151,10 +163,10 @@ test('адмінка: «Користувачі» — пошук і тимчас�
 });
 
 test('вхід і кабінет: без помилок і горизонтальної прокрутки на телефоні, світла й темна теми', async () => {
-  const d = app.gas.post({ action: 'userRegister', profile: { name: 'Мобільна Перевірка', phone: '0681234567', email: 'mob@example.com', kindergarten: 'Сад 7', groupName: 'Сонечко' }, password: 'mobile-pass-1' }).data;
+  const d = app.gas.post({ action: 'userRegister', profile: { name: 'Мобільна Перевірка', phone: '0681234567', email: 'mob@example.com', kindergarten: 'Сад 7', groupName: '9' }, password: 'mobile-pass-1' }).data;
   for (const dark of [false, true]) {
     for (const [w, mobile] of [[1280, false], [375, true]]) {
-      for (const [url, sel, session] of [['login.html#register', 'input[name=group]', null], ['cabinet.html', '.acc-box', d]]) {
+      for (const [url, sel, session] of [['login.html#register', 'select[name=group]', null], ['cabinet.html', '.acc-box', d]]) {
         const page = await newPage(browser, { width: w, height: 800, mobile, dark });
         if (session) await page.addInitScript((s) => localStorage.setItem('azart_user', JSON.stringify(s)), { token: session.token, expiresAt: session.expiresAt, user: session.user, checkedAt: Date.now() });
         await page.goto(`${app.url}/${url}`);
