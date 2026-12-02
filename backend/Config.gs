@@ -11,6 +11,8 @@
 var AZART = {
   VERSION: '1.0.0',
   TZ: 'Europe/Kiev',
+  // Адреса сайту — для кнопок у Telegram і посилань у листах (можна змінити властивістю SITE_URL)
+  SITE_URL: 'https://azartstudioph-hub.github.io/azart/',
 
   // Доменні довідники (мають збігатися з assets/js/config.js)
   TYPES: ['Репортаж', 'На фоні', 'Портрет'],
@@ -67,7 +69,9 @@ var SHEETS = {
   PRICES: 'Prices',
   SETTINGS: 'Settings',
   GROUP_PHOTOS: 'GroupPhotos',
-  USERS: 'Users'
+  USERS: 'Users',
+  NOTIFS: 'Notifications',
+  PUSH: 'PushSubs'
 };
 
 /**
@@ -106,7 +110,18 @@ SCHEMAS[SHEETS.SETTINGS] = [['key', 's'], ['value', 's']];
 SCHEMAS[SHEETS.USERS] = [
   ['id', 's'], ['name', 's'], ['phone', 's'], ['email', 's'], ['kindergarten', 's'], ['groupName', 's'],
   ['createdAt', 's'], ['lastLogin', 's'], ['status', 's'], ['googleId', 's'], ['emailVerified', 'b'], ['sv', 'n'],
-  ['passHash', 's'], ['resetHash', 's'], ['resetExp', 'n'], ['resetTries', 'n']
+  ['passHash', 's'], ['resetHash', 's'], ['resetExp', 'n'], ['resetTries', 'n'],
+  // сповіщення: чат Telegram, одноразовий код прив'язки, листи ('off' — вимкнено)
+  ['tgChatId', 's'], ['tgName', 's'], ['tgCode', 's'], ['tgCodeExp', 'n'], ['emailNotify', 's']
+];
+// «Скринька»: рядок на кожного отримувача. key — щоб не надіслати те саме двічі; sent — доставку по каналах виконано.
+SCHEMAS[SHEETS.NOTIFS] = [
+  ['id', 's'], ['userId', 's'], ['type', 's'], ['title', 's'], ['body', 's'], ['link', 's'],
+  ['key', 's'], ['createdAt', 's'], ['readAt', 's'], ['sent', 's']
+];
+// Підписки на push від браузера (по одній на пристрій)
+SCHEMAS[SHEETS.PUSH] = [
+  ['id', 's'], ['userId', 's'], ['endpoint', 's'], ['p256dh', 's'], ['auth', 's'], ['createdAt', 's'], ['ua', 's']
 ];
 SCHEMAS[SHEETS.GROUP_PHOTOS] = [
   ['id', 's'], ['kindergarten', 's'], ['groupKey', 's'],
@@ -157,6 +172,13 @@ var PROPS = {
   // Акаунти батьків (створюються автоматично; не видаляйте — інакше паролі й входи перестануть діяти)
   USER_SECRET: 'USER_SECRET',
   USER_TOKEN_SECRET: 'USER_TOKEN_SECRET',
+  // Сповіщення: токен бота від @BotFather (решта створюється автоматично)
+  TELEGRAM_BOT_TOKEN: 'TELEGRAM_BOT_TOKEN',
+  TELEGRAM_BOT_NAME: 'TELEGRAM_BOT_NAME',
+  TELEGRAM_OFFSET: 'TELEGRAM_OFFSET',
+  VAPID_PUBLIC: 'VAPID_PUBLIC',
+  VAPID_PRIVATE: 'VAPID_PRIVATE',
+  SITE_URL: 'SITE_URL',
   SHEET_ID: 'SHEET_ID',                    // якщо скрипт не прив'язаний до таблиці
   GROUP_PHOTOS_FOLDER_ID: 'GROUP_PHOTOS_FOLDER_ID',
   // Ключі LiqPay (кабінет LiqPay → магазин → «API»). Лише тут, ніколи в коді сайту.

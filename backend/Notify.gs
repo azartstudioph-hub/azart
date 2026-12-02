@@ -1,0 +1,719 @@
+/**
+ * Notify.gs — сповіщення батькам.
+ *
+ *  • «Скринька» на сайті: аркуш Notifications (рядок на кожного отримувача, прочитане/непрочитане).
+ *  • Дублювання: Telegram-бот, push від браузера (Web Push), email.
+ *  • Події: новий бланк садочка; нагадування за 3 дні й в останній день прийому замовлень
+ *    (щоденний тригер dailyNotifications, ставить setup()); тип 'photos' — під майбутнє
+ *    «посилання на електронні фото».
+ *
+ * Канали надсилаються після запису в скриньку; якщо канал не спрацював, сповіщення все одно
+ * лишається на сайті.
+ */
+
+var NOTIFY = {
+  LIST_LIMIT: 60,             // скільки останніх показувати в «Скриньці»
+  KEEP_DAYS: 180,             // старші — прибирає щоденний тригер
+  MAIL_RESERVE: 20,           // стільки листів на добу лишаємо для кодів відновлення пароля
+  INLINE_MAX: 10,             // до стількох отримувачів — канали одразу, більше — окремим запуском за хвилину
+  PENDING_MAX_AGE_H: 20,      // старіші невідправлені — не надсилаємо (уже неактуальні)
+  TG_CODE_TTL_SEC: 30 * 60,
+  PUSH_HOSTS: /^https:\/\/([a-z0-9-]+\.)*(fcm\.googleapis\.com|push\.services\.mozilla\.com|push\.apple\.com|notify\.windows\.com|push\.api\.chromium\.org)\//i
+};
+
+// ---------------------------------------------------------------
+// Адреса сайту (для кнопок у Telegram і посилань у листах)
+// ---------------------------------------------------------------
+
+function siteUrl_() {
+  var u = prop_(PROPS.SITE_URL) || AZART.SITE_URL;
+  return /\/$/.test(u) ? u : u + '/';
+}
+
+/** Посилання з ознакою сповіщення: сайт позначить його прочитаним, коли людина перейде. */
+function linkWithId_(link, id) {
+  var base = link || 'index.html';
+  return base + (base.indexOf('?') >= 0 ? '&' : '?') + 'ntf=' + encodeURIComponent(id);
+}
+
+function absLink_(link) {
+  if (!link) return siteUrl_();
+  if (/^https?:\/\//i.test(link)) return link;
+  return siteUrl_() + String(link).replace(/^\/+/, '');
+}
+
+// ---------------------------------------------------------------
+// Скринька: читання та позначки
+// ---------------------------------------------------------------
+
+function notifCacheKey_(userId) {
+  var cache = CacheService.getScriptCache();
+  var ver = cache.get('ntfv') || '0';
+  return 'ntf:' + ver + ':' + userId;
+}
+
+function notifPublic_(n) {
+  return { id: n.id, type: n.type, title: n.title, body: n.body, link: n.link, createdAt: n.createdAt, read: !!n.readAt };
+}
+
+function inboxOf_(userId) {
+  var cache = CacheService.getScriptCache();
+  var key = notifCacheKey_(userId);
+  var hit = cache.get(key);
+  if (hit) { try { return JSON.parse(hit); } catch (e) { /* перечитуємо */ } }
+  // новіші — вгорі (за однакового часу — ті, що записані пізніше)
+  var mine = readAll_(SHEETS.NOTIFS).filter(function (n) { return n.userId === userId; }).reverse();
+  mine.sort(function (a, b) { return a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0; });
+  var out = {
+    unread: mine.filter(function (n) { return !n.readAt; }).length,
+    items: mine.slice(0, NOTIFY.LIST_LIMIT).map(notifPublic_)
+  };
+  try { cache.put(key, JSON.stringify(out), 300); } catch (e) { /* завеликий — без кешу */ }
+  return out;
+}
+
+function apiNotifList_(req) {
+  var me = requireUser_(req);
+  var box = inboxOf_(me.id);
+  if (req.unreadOnly) return { unread: box.unread, items: box.items.filter(function (n) { return !n.read; }).slice(0, 5) };
+  return box;
+}
+
+/** Позначити прочитаними: { ids: [...] } або { all: true }. */
+function apiNotifRead_(req) {
+  var me = requireUser_(req);
+  var ids = {};
+  (Array.isArray(req.ids) ? req.ids : []).slice(0, 200).forEach(function (id) { ids[String(id)] = true; });
+  var all = req.all === true;
+  if (!all && !Object.keys(ids).length) return inboxOf_(me.id);
+  withLock_(function () {
+    var now = iso_();
+    updateColumn_(SHEETS.NOTIFS, 'readAt', function (n) {
+      return n.userId === me.id && !n.readAt && (all || ids[n.id]) ? now : undefined;
+    });
+  });
+  CacheService.getScriptCache().remove(notifCacheKey_(me.id));
+  return inboxOf_(me.id);
+}
+
+/**
+ * Змінює одну колонку в багатьох рядках за один запис.
+ * fn(obj) повертає нове значення або undefined (лишити як є). Повертає кількість змінених.
+ */
+function updateColumn_(name, column, fn) {
+  var sh = sheet_(name);
+  var hs = headers_(sh, name);
+  var col = hs.indexOf(column);
+  var lastRow = sh.getLastRow();
+  if (col < 0 || lastRow < 2) return 0;
+  var types = typeMap_(name);
+  var values = sh.getRange(2, 1, lastRow - 1, hs.length).getValues();
+  var out = [];
+  var changed = 0;
+  for (var i = 0; i < values.length; i++) {
+    var o = {};
+    for (var c = 0; c < hs.length; c++) { if (hs[c]) o[hs[c]] = coerce_(types[hs[c]] || 's', values[i][c]); }
+    var v = o.id ? fn(o) : undefined;
+    if (v === undefined) out.push([values[i][col]]);
+    else { out.push([ser_(types[column] || 's', v)]); changed++; }
+  }
+  if (changed) sh.getRange(2, col + 1, out.length, 1).setValues(out);
+  return changed;
+}
+
+// ---------------------------------------------------------------
+// Створення сповіщень
+// ---------------------------------------------------------------
+
+/**
+ * Записує сповіщення в «Скриньку» кожному з users і надсилає по каналах.
+ * n: { type, title, body, link, key } — key (необов'язково) не дає надіслати те саме двічі.
+ * Повертає кількість нових сповіщень.
+ */
+function notifyUsers_(users, n, opts) {
+  opts = opts || {};
+  users = (users || []).filter(function (u) { return u && u.id && u.status !== 'blocked'; });
+  if (!users.length) return 0;
+  var rows = withLock_(function () {
+    var seen = {};
+    if (n.key) readAll_(SHEETS.NOTIFS).forEach(function (x) { if (x.key === n.key) seen[x.userId] = true; });
+    var now = iso_();
+    var out = users.filter(function (u) { return !seen[u.id]; }).map(function (u) {
+      return {
+        id: newId_(), userId: u.id, type: String(n.type || 'info'), title: String(n.title || '').slice(0, 200),
+        body: String(n.body || '').slice(0, 1000), link: String(n.link || '').slice(0, 300), key: n.key || '',
+        createdAt: now, readAt: '', sent: ''
+      };
+    });
+    appendRows_(SHEETS.NOTIFS, out);
+    return out;
+  });
+  if (!rows.length) return 0;
+  // усім отримувачам — свіжий список при наступному відкритті сайту
+  var cache = CacheService.getScriptCache();
+  cache.put('ntfv', Utilities.getUuid().slice(0, 8), 21600);
+  if (opts.deliver === false) return rows.length;
+  if (opts.inline || rows.length <= NOTIFY.INLINE_MAX) deliverPending();
+  else scheduleDelivery_();
+  return rows.length;
+}
+
+/** Новий бланк — батькам цього садочка (якщо прийом замовлень відкритий). */
+function notifyNewAlbum_(album) {
+  if (!album || !isOpen_(album)) return 0;
+  var users = allUsers_().filter(function (u) { return u.kindergarten === album.kindergarten; });
+  var body = 'Відкрито прийом замовлень для ' + kgLabel_(album.kindergarten) + '.';
+  if (album.deadline) body += ' Замовлення приймаються до ' + dateUk_(album.deadline) + '.';
+  return notifyUsers_(users, {
+    type: 'blank', title: 'Новий бланк: ' + album.title, body: body,
+    link: 'orders.html', key: 'new:' + album.id
+  });
+}
+
+function kgLabel_(kg) {
+  var s = String(kg || '').trim();
+  return s.replace(/^сад(?:ок|очок)?(?=$|[\s\d№.,])\s*/i, function (m) { return m.length === s.length ? 'садочка' : 'садочка '; });
+}
+
+var MONTHS_GEN_ = ['січня', 'лютого', 'березня', 'квітня', 'травня', 'червня', 'липня', 'серпня', 'вересня', 'жовтня', 'листопада', 'грудня'];
+
+function dateUk_(ymd) {
+  var m = String(ymd || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? Number(m[3]) + ' ' + MONTHS_GEN_[Number(m[2]) - 1] : String(ymd || '');
+}
+
+function daysWord_(n) {
+  var a = n % 10, b = n % 100;
+  if (a === 1 && b !== 11) return n + ' день';
+  if (a >= 2 && a <= 4 && (b < 12 || b > 14)) return n + ' дні';
+  return n + ' днів';
+}
+
+function daysBetween_(fromYmd, toYmd) {
+  var a = Date.UTC(+fromYmd.slice(0, 4), +fromYmd.slice(5, 7) - 1, +fromYmd.slice(8, 10));
+  var b = Date.UTC(+toYmd.slice(0, 4), +toYmd.slice(5, 7) - 1, +toYmd.slice(8, 10));
+  return Math.round((b - a) / 86400000);
+}
+
+/** Нагадування про кінець прийому: за 3 дні (або менше, якщо бланк відкрили пізніше) і в останній день. */
+function deadlineReminders_() {
+  var today = todayKyiv_();
+  var albums = readAll_(SHEETS.ALBUMS).map(albumFromRow_);
+  var users = null, orders = null, sent = 0;
+  albums.forEach(function (a) {
+    if (!a.deadline) return;
+    var days = daysBetween_(today, String(a.deadline).slice(0, 10));
+    if (days < 0 || days > 3) return;
+    if (!users) {
+      users = allUsers_();
+      orders = readAll_(SHEETS.ORDERS);
+    }
+    // хто вже замовив у цьому бланку — тому не нагадуємо
+    var ordered = {};
+    orders.forEach(function (o) {
+      if (o.albumId !== a.id) return;
+      if (o.userId) ordered['u:' + o.userId] = true;
+      var p = normPhone_(o.phone);
+      if (p) ordered['p:' + p] = true;
+    });
+    var to = users.filter(function (u) {
+      return u.kindergarten === a.kindergarten && !ordered['u:' + u.id] && !(u.phone && ordered['p:' + u.phone]);
+    });
+    var n = days === 0
+      ? { title: 'Сьогодні останній день прийому замовлень', body: '«' + a.title + '» — встигніть оформити замовлення сьогодні.', key: 'dl0:' + a.id }
+      : { title: 'Скоро кінець прийому замовлень', body: '«' + a.title + '» — замовлення приймаються до ' + dateUk_(a.deadline) + '. ' + (days === 1 ? 'Лишився ' : 'Лишилось ') + daysWord_(days) + '.', key: 'dl3:' + a.id };
+    n.type = 'deadline';
+    n.link = 'orders.html';
+    sent += notifyUsers_(to, n, { deliver: false });
+  });
+  return sent;
+}
+
+/**
+ * Щоденний запуск (тригер ставить setup(), ≈ 9:00 за Києвом): нагадування, доставка відкладеного,
+ * Telegram (підключення / відписки), прибирання старих сповіщень.
+ */
+function dailyNotifications() {
+  var made = deadlineReminders_();
+  deliverPending();
+  try { tgProcessUpdates_(); } catch (e) { console.error('Telegram: ' + (e && e.message)); }
+  var cutoff = iso_(new Date(Date.now() - NOTIFY.KEEP_DAYS * 86400000));
+  var removed = withLock_(function () { return deleteWhere_(SHEETS.NOTIFS, function (n) { return n.createdAt && n.createdAt < cutoff; }); });
+  return 'Нагадувань: ' + made + ', видалено старих: ' + removed;
+}
+
+// ---------------------------------------------------------------
+// Доставка по каналах
+// ---------------------------------------------------------------
+
+/** Відкладена доставка — окремим запуском приблизно за хвилину (щоб адмінка не чекала). */
+function scheduleDelivery_() {
+  try {
+    var exists = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'deliverPending'; });
+    if (!exists) ScriptApp.newTrigger('deliverPending').timeBased().after(60 * 1000).create();
+  } catch (e) {
+    // немає дозволу на тригери — надсилаємо одразу
+    console.error('Тригер доставки: ' + (e && e.message));
+    deliverPending();
+  }
+}
+
+/** Надсилає всі ще не надіслані сповіщення (Telegram, push, email). */
+function deliverPending() {
+  // разовий тригер прибираємо, щоб не накопичувались
+  try {
+    ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'deliverPending') ScriptApp.deleteTrigger(t); });
+  } catch (e) { /* немає дозволу — не страшно */ }
+  var minAt = iso_(new Date(Date.now() - NOTIFY.PENDING_MAX_AGE_H * 3600000));
+  var pending = withLock_(function () {
+    var list = [];
+    updateColumn_(SHEETS.NOTIFS, 'sent', function (n) {
+      if (n.sent) return undefined;
+      if (n.createdAt < minAt) return 'old';
+      list.push(n);
+      return 'y';
+    });
+    return list;
+  });
+  if (!pending.length) return { sent: 0 };
+  var users = {};
+  allUsers_().forEach(function (u) { users[u.id] = u; });
+  var subs = {};
+  readAll_(SHEETS.PUSH).forEach(function (s) { (subs[s.userId] = subs[s.userId] || []).push(s); });
+
+  var tg = [], push = [], mail = [];
+  pending.forEach(function (n) {
+    var u = users[n.userId];
+    if (!u || u.status === 'blocked') return;
+    if (u.tgChatId) tg.push({ u: u, n: n });
+    if (subs[u.id]) subs[u.id].forEach(function (s) { push.push({ u: u, n: n, s: s }); });
+    if (u.email && u.emailNotify !== 'off') mail.push({ u: u, n: n, other: !!(u.tgChatId || subs[u.id]) });
+  });
+  var r = { sent: pending.length, tg: 0, push: 0, mail: 0 };
+  try { r.tg = tgSendMany_(tg); } catch (e) { console.error('Telegram: ' + (e && e.message)); }
+  try { r.push = pushSendMany_(push); } catch (e) { console.error('Push: ' + (e && e.message)); }
+  try { r.mail = mailSendMany_(mail); } catch (e) { console.error('Email: ' + (e && e.message)); }
+  return r;
+}
+
+// --- email -------------------------------------------------------------------
+
+function escHtml_(s) {
+  return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function mailSendMany_(list) {
+  if (!list.length) return 0;
+  // спершу ті, кому більше нічим не повідомити
+  list.sort(function (a, b) { return (a.other ? 1 : 0) - (b.other ? 1 : 0); });
+  var sent = 0;
+  for (var i = 0; i < list.length; i++) {
+    var left = 0;
+    try { left = MailApp.getRemainingDailyQuota(); } catch (e) { left = 0; }
+    if (left <= NOTIFY.MAIL_RESERVE) break;
+    var n = list[i].n;
+    var url = absLink_(linkWithId_(n.link, n.id));
+    var settings = absLink_('settings.html#notify');
+    try {
+      MailApp.sendEmail({
+        to: list[i].u.email,
+        subject: n.title,
+        name: 'AZART',
+        body: n.title + '\n\n' + n.body + '\n\n' + url + '\n\n—\nВимкнути листи: ' + settings,
+        htmlBody: '<p style="font-size:16px;font-weight:600">' + escHtml_(n.title) + '</p>' +
+          '<p>' + escHtml_(n.body) + '</p>' +
+          '<p><a href="' + escHtml_(url) + '" style="display:inline-block;padding:10px 18px;background:#2266f2;color:#fff;border-radius:10px;text-decoration:none">Відкрити на сайті</a></p>' +
+          '<p style="color:#888;font-size:12px">Вимкнути листи: <a href="' + escHtml_(settings) + '">Налаштування → Сповіщення</a></p>'
+      });
+      sent++;
+    } catch (e) {
+      console.error('Лист не надіслано: ' + (e && e.message));
+      break;   // найчастіше — вичерпано ліміт
+    }
+  }
+  return sent;
+}
+
+// ---------------------------------------------------------------
+// Налаштування сповіщень користувача
+// ---------------------------------------------------------------
+
+function notifySettingsOf_(u) {
+  var subs = readAll_(SHEETS.PUSH).filter(function (s) { return s.userId === u.id; }).length;
+  return {
+    telegram: { available: !!prop_(PROPS.TELEGRAM_BOT_TOKEN), linked: !!u.tgChatId, name: u.tgName || '' },
+    push: { devices: subs },
+    email: { address: u.email || '', on: !!u.email && u.emailNotify !== 'off' }
+  };
+}
+
+function apiNotifSettings_(req) {
+  var me = requireUser_(req);
+  return { settings: notifySettingsOf_(me) };
+}
+
+/** { email: true|false } */
+function apiNotifPrefs_(req) {
+  var me = requireUser_(req);
+  var u = withLock_(function () {
+    var x = findUser_('id', me.id);
+    if (typeof req.email === 'boolean') x.emailNotify = req.email ? '' : 'off';
+    saveUser_(x);
+    return x;
+  });
+  return { settings: notifySettingsOf_(u) };
+}
+
+/** Перевірочне сповіщення собі — у «Скриньку» й по всіх підключених каналах. */
+function apiNotifTest_(req) {
+  var me = requireUser_(req);
+  if (!rateLimit_('ntest:' + me.id, 5, 3600)) fail_('TOO_MANY', 'Забагато перевірок. Спробуйте за годину.');
+  notifyUsers_([me], { type: 'test', title: 'Перевірка сповіщень', body: 'Усе працює: так виглядатимуть сповіщення від AZART.', link: 'settings.html#notify' }, { inline: true });
+  return inboxOf_(me.id);
+}
+
+// ---------------------------------------------------------------
+// Telegram
+// ---------------------------------------------------------------
+
+function tgApi_(method, params) {
+  var token = prop_(PROPS.TELEGRAM_BOT_TOKEN);
+  if (!token) fail_('NOT_CONFIGURED', 'Telegram-бот ще не налаштовано');
+  var res = UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/' + method, {
+    method: 'post', contentType: 'application/json', payload: JSON.stringify(params || {}), muteHttpExceptions: true
+  });
+  var json = {};
+  try { json = JSON.parse(res.getContentText()); } catch (e) { json = { ok: false }; }
+  json.status = res.getResponseCode();
+  return json;
+}
+
+function tgBotName_() {
+  var name = prop_(PROPS.TELEGRAM_BOT_NAME);
+  if (name) return name;
+  var r = tgApi_('getMe');
+  if (!r.ok || !r.result || !r.result.username) fail_('NOT_CONFIGURED', 'Не вдалося підключитися до Telegram-бота. Перевірте TELEGRAM_BOT_TOKEN.');
+  setProp_(PROPS.TELEGRAM_BOT_NAME, r.result.username);
+  return r.result.username;
+}
+
+function randomCode_(len) {
+  var abc = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, Utilities.getUuid() + Utilities.getUuid());
+  var s = '';
+  for (var i = 0; i < len; i++) s += abc[((bytes[i % bytes.length] + 256) % 256) % abc.length];
+  return s;
+}
+
+/** Посилання «відкрити бота» з одноразовим кодом прив'язки. */
+function apiTgLink_(req) {
+  var me = requireUser_(req);
+  if (!rateLimit_('tglink:' + me.id, 20, 3600)) fail_('TOO_MANY', 'Забагато спроб. Спробуйте пізніше.');
+  var bot = tgBotName_();
+  var code = randomCode_(24);
+  withLock_(function () {
+    var u = findUser_('id', me.id);
+    u.tgCode = code;
+    u.tgCodeExp = Date.now() + NOTIFY.TG_CODE_TTL_SEC * 1000;
+    saveUser_(u);
+  });
+  return { url: 'https://t.me/' + bot + '?start=' + code, bot: bot };
+}
+
+/** Сайт питає, чи вже натиснули «Start» у боті. */
+function apiTgCheck_(req) {
+  var me = requireUser_(req);
+  if (!me.tgChatId && rateLimit_('tgpoll', 1, 2)) {
+    try { tgProcessUpdates_(); } catch (e) { console.error('Telegram: ' + (e && e.message)); }
+  }
+  var u = findUser_('id', me.id) || me;
+  return { settings: notifySettingsOf_(u) };
+}
+
+function apiTgUnlink_(req) {
+  var me = requireUser_(req);
+  var chat = '';
+  var u = withLock_(function () {
+    var x = findUser_('id', me.id);
+    chat = x.tgChatId;
+    x.tgChatId = ''; x.tgName = ''; x.tgCode = ''; x.tgCodeExp = 0;
+    saveUser_(x);
+    return x;
+  });
+  if (chat) { try { tgApi_('sendMessage', { chat_id: chat, text: 'Сповіщення AZART вимкнено. Підключити знову можна на сайті: Налаштування → Сповіщення.' }); } catch (e) { /* не критично */ } }
+  return { settings: notifySettingsOf_(u) };
+}
+
+/** Читає нові повідомлення бота: /start КОД — прив'язка, /stop або блокування бота — відв'язка. */
+function tgProcessUpdates_() {
+  if (!prop_(PROPS.TELEGRAM_BOT_TOKEN)) return 0;
+  var offset = Number(prop_(PROPS.TELEGRAM_OFFSET) || 0);
+  var r = tgApi_('getUpdates', { offset: offset, timeout: 0, limit: 100, allowed_updates: ['message', 'my_chat_member'] });
+  if (!r.ok || !r.result || !r.result.length) return 0;
+  var replies = [];
+  withLock_(function () {
+    var users = allUsers_();
+    // інший одночасний запуск міг уже обробити ці оновлення
+    var done = Number(prop_(PROPS.TELEGRAM_OFFSET) || 0);
+    offset = Math.max(offset, done);
+    r.result.filter(function (upd) { return Number(upd.update_id) >= done; }).forEach(function (upd) {
+      offset = Math.max(offset, Number(upd.update_id) + 1);
+      var msg = upd.message;
+      var member = upd.my_chat_member;
+      if (member && member.chat && member.new_chat_member && /kicked|left/.test(member.new_chat_member.status)) {
+        tgUnlinkChat_(users, String(member.chat.id));
+        return;
+      }
+      if (!msg || !msg.chat || typeof msg.text !== 'string') return;
+      var chat = String(msg.chat.id);
+      var text = msg.text.trim();
+      var m = text.match(/^\/start(?:@\w+)?\s+([A-Za-z0-9]{10,64})$/);
+      if (m) {
+        var u = users.filter(function (x) { return x.tgCode && x.tgCode === m[1] && Number(x.tgCodeExp) > Date.now(); })[0];
+        if (u) {
+          tgUnlinkChat_(users, chat, u.id);       // один чат — один акаунт
+          u.tgChatId = chat;
+          u.tgName = String((msg.from && (msg.from.username ? '@' + msg.from.username : msg.from.first_name)) || '').slice(0, 60);
+          u.tgCode = ''; u.tgCodeExp = 0;
+          saveUser_(u);
+          replies.push({ chat_id: chat, text: '✅ Готово! Сповіщення AZART для «' + u.name + '» тепер надходитимуть сюди.' });
+        } else {
+          replies.push({ chat_id: chat, text: 'Посилання застаріло. Відкрийте на сайті «Налаштування» → «Сповіщення» і натисніть «Підключити Telegram» ще раз.' });
+        }
+      } else if (/^\/stop/.test(text)) {
+        if (tgUnlinkChat_(users, chat)) replies.push({ chat_id: chat, text: 'Сповіщення AZART вимкнено.' });
+      } else if (/^\/start/.test(text)) {
+        replies.push({ chat_id: chat, text: 'Це бот сповіщень AZART. Щоб підключити його, відкрийте на сайті «Налаштування» → «Сповіщення» → «Підключити Telegram».' });
+      }
+    });
+    setProp_(PROPS.TELEGRAM_OFFSET, String(offset));
+  });
+  replies.forEach(function (p) { try { tgApi_('sendMessage', p); } catch (e) { /* не критично */ } });
+  return r.result.length;
+}
+
+function tgUnlinkChat_(users, chat, exceptId) {
+  var n = 0;
+  users.forEach(function (u) {
+    if (u.tgChatId === chat && u.id !== exceptId) { u.tgChatId = ''; u.tgName = ''; saveUser_(u); n++; }
+  });
+  return n;
+}
+
+function tgSendMany_(list) {
+  if (!list.length || !prop_(PROPS.TELEGRAM_BOT_TOKEN)) return 0;
+  var token = prop_(PROPS.TELEGRAM_BOT_TOKEN);
+  var ok = 0, blocked = {};
+  for (var i = 0; i < list.length; i += 25) {           // Telegram: до ~30 повідомлень на секунду
+    if (i) Utilities.sleep(1100);
+    var part = list.slice(i, i + 25);
+    var reqs = part.map(function (x) {
+      var url = absLink_(linkWithId_(x.n.link, x.n.id));
+      var p = { chat_id: x.u.tgChatId, text: '<b>' + escHtml_(x.n.title) + '</b>\n' + escHtml_(x.n.body), parse_mode: 'HTML', disable_web_page_preview: true };
+      if (/^https:\/\//.test(url)) p.reply_markup = { inline_keyboard: [[{ text: 'Відкрити на сайті', url: url }]] };
+      return { url: 'https://api.telegram.org/bot' + token + '/sendMessage', method: 'post', contentType: 'application/json', payload: JSON.stringify(p), muteHttpExceptions: true };
+    });
+    var res = UrlFetchApp.fetchAll(reqs);
+    res.forEach(function (r, k) {
+      var code = r.getResponseCode();
+      if (code === 200) ok++;
+      else if (code === 403) blocked[part[k].u.id] = true;      // бота заблокували
+    });
+  }
+  var ids = Object.keys(blocked);
+  if (ids.length) {
+    withLock_(function () { allUsers_().forEach(function (u) { if (blocked[u.id]) { u.tgChatId = ''; u.tgName = ''; saveUser_(u); } }); });
+  }
+  return ok;
+}
+
+// ---------------------------------------------------------------
+// Push від браузера (Web Push без вмісту + VAPID)
+// Сервер лише «будить» браузер; service worker сайту сам читає нові сповіщення зі «Скриньки».
+// ---------------------------------------------------------------
+
+function apiPushKey_() {
+  return { publicKey: vapidKeys_().pub };
+}
+
+/** { sub: { endpoint, keys: { p256dh, auth } } } — підписка цього пристрою. */
+function apiPushSubscribe_(req) {
+  var me = requireUser_(req);
+  var s = req.sub || {};
+  var endpoint = String(s.endpoint || '');
+  if (endpoint.length > 1000 || !NOTIFY.PUSH_HOSTS.test(endpoint)) fail_('BAD_REQUEST', 'Цей браузер не підтримує сповіщення');
+  var keys = s.keys || {};
+  withLock_(function () {
+    deleteWhere_(SHEETS.PUSH, function (x) { return x.endpoint === endpoint; });
+    // не більше 10 пристроїв на акаунт
+    var mine = readAll_(SHEETS.PUSH).filter(function (x) { return x.userId === me.id; });
+    if (mine.length >= 10) {
+      mine.sort(function (a, b) { return a.createdAt < b.createdAt ? -1 : 1; });
+      var drop = mine[0].id;
+      deleteWhere_(SHEETS.PUSH, function (x) { return x.id === drop; });
+    }
+    appendRows_(SHEETS.PUSH, [{
+      id: newId_(), userId: me.id, endpoint: endpoint,
+      p256dh: String(keys.p256dh || '').slice(0, 200), auth: String(keys.auth || '').slice(0, 100),
+      createdAt: iso_(), ua: String(req.ua || '').slice(0, 120)
+    }]);
+  });
+  return { settings: notifySettingsOf_(findUser_('id', me.id) || me) };
+}
+
+function apiPushUnsubscribe_(req) {
+  var me = requireUser_(req);
+  var endpoint = String(req.endpoint || '');
+  withLock_(function () { deleteWhere_(SHEETS.PUSH, function (x) { return x.userId === me.id && (!endpoint || x.endpoint === endpoint); }); });
+  return { settings: notifySettingsOf_(me) };
+}
+
+function pushSendMany_(list) {
+  if (!list.length) return 0;
+  var keys = vapidKeys_();
+  var reqs = list.map(function (x) {
+    var aud = x.s.endpoint.match(/^https:\/\/[^/]+/)[0];
+    return {
+      url: x.s.endpoint, method: 'post', payload: '', muteHttpExceptions: true,
+      headers: { Authorization: 'vapid t=' + vapidJwt_(aud, keys) + ', k=' + keys.pub, TTL: '86400', Urgency: 'high' }
+    };
+  });
+  var ok = 0, gone = {};
+  for (var i = 0; i < reqs.length; i += 50) {
+    var res = UrlFetchApp.fetchAll(reqs.slice(i, i + 50));
+    res.forEach(function (r, k) {
+      var code = r.getResponseCode();
+      if (code >= 200 && code < 300) ok++;
+      else if (code === 404 || code === 410 || code === 403) gone[list[i + k].s.endpoint] = true;   // підписка більше не діє
+    });
+  }
+  if (Object.keys(gone).length) withLock_(function () { deleteWhere_(SHEETS.PUSH, function (x) { return gone[x.endpoint] === true; }); });
+  return ok;
+}
+
+// --- VAPID: ключі й підпис ES256 (P-256) ---------------------------------------
+
+function b64url_(bytes) {
+  return Utilities.base64EncodeWebSafe(bytes).replace(/=+$/, '');
+}
+
+function bytesToBig_(bytes) {
+  return BigInt('0x' + (toHex_(bytes) || '0'));
+}
+
+function bigToBytes_(x, len) {
+  var hex = x.toString(16);
+  while (hex.length < len * 2) hex = '0' + hex;
+  var out = [];
+  for (var i = 0; i < len; i++) { var v = parseInt(hex.substr(i * 2, 2), 16); out.push(v > 127 ? v - 256 : v); }
+  return out;
+}
+
+var P256_ = null;
+function p256_() {
+  if (P256_) return P256_;
+  P256_ = {
+    p: BigInt('0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff'),
+    n: BigInt('0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551'),
+    G: [BigInt('0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296'),
+      BigInt('0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5')]
+  };
+  return P256_;
+}
+
+function bmod_(a, m) { var r = a % m; return r < BigInt(0) ? r + m : r; }
+
+function binv_(a, m) {
+  var lm = BigInt(1), hm = BigInt(0), low = bmod_(a, m), high = m;
+  while (low > BigInt(1)) {
+    var r = high / low;
+    var nm = hm - lm * r, nw = high - low * r;
+    hm = lm; lm = nm; high = low; low = nw;
+  }
+  return bmod_(lm, m);
+}
+
+function ecAdd_(P, Q) {
+  var c = p256_(), p = c.p;
+  if (!P) return Q;
+  if (!Q) return P;
+  var l;
+  if (P[0] === Q[0]) {
+    if (bmod_(P[1] + Q[1], p) === BigInt(0)) return null;
+    l = bmod_((BigInt(3) * P[0] * P[0] - BigInt(3)) * binv_(BigInt(2) * P[1], p), p);   // a = -3
+  } else {
+    l = bmod_((Q[1] - P[1]) * binv_(Q[0] - P[0], p), p);
+  }
+  var x = bmod_(l * l - P[0] - Q[0], p);
+  var y = bmod_(l * (P[0] - x) - P[1], p);
+  return [x, y];
+}
+
+function ecMul_(k, P) {
+  var R = null, A = P;
+  while (k > BigInt(0)) {
+    if (k & BigInt(1)) R = ecAdd_(R, A);
+    A = ecAdd_(A, A);
+    k = k >> BigInt(1);
+  }
+  return R;
+}
+
+/** Випадкове число 1..n-1 (SHA-256 від кількох UUID і додаткових даних). */
+function randScalar_(extra) {
+  var n = p256_().n;
+  var seed = Utilities.getUuid() + Utilities.getUuid() + Utilities.getUuid() + Date.now() + (extra || '');
+  var d = bytesToBig_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, seed));
+  return bmod_(d, n - BigInt(1)) + BigInt(1);
+}
+
+/** Ключі VAPID: створюються один раз і зберігаються у властивостях скрипта. */
+function vapidKeys_() {
+  var priv = prop_(PROPS.VAPID_PRIVATE), pub = prop_(PROPS.VAPID_PUBLIC);
+  if (priv && pub) return { priv: priv, pub: pub };
+  return withLock_(function () {
+    priv = prop_(PROPS.VAPID_PRIVATE); pub = prop_(PROPS.VAPID_PUBLIC);
+    if (priv && pub) return { priv: priv, pub: pub };
+    var d = randScalar_('vapid');
+    var Q = ecMul_(d, p256_().G);
+    priv = b64url_(bigToBytes_(d, 32));
+    pub = b64url_([4].concat(bigToBytes_(Q[0], 32), bigToBytes_(Q[1], 32)));
+    setProp_(PROPS.VAPID_PRIVATE, priv);
+    setProp_(PROPS.VAPID_PUBLIC, pub);
+    return { priv: priv, pub: pub };
+  });
+}
+
+/** Підпис ES256: повертає r||s (64 байти). */
+function ecdsaSign_(msgBytes, privB64) {
+  var c = p256_(), n = c.n;
+  var dBytes = Utilities.base64DecodeWebSafe(privB64 + '==='.slice((privB64.length + 3) % 4));
+  var d = bytesToBig_(dBytes);
+  var e = bytesToBig_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, msgBytes));
+  for (var tries = 0; tries < 10; tries++) {
+    var kb = Utilities.computeHmacSha256Signature(msgBytes.concat(Utilities.newBlob(Utilities.getUuid() + tries).getBytes()), dBytes);
+    var k = bmod_(bytesToBig_(kb), n - BigInt(1)) + BigInt(1);
+    var R = ecMul_(k, c.G);
+    var r = bmod_(R[0], n);
+    if (r === BigInt(0)) continue;
+    var s = bmod_(binv_(k, n) * (e + r * d), n);
+    if (s === BigInt(0)) continue;
+    return bigToBytes_(r, 32).concat(bigToBytes_(s, 32));
+  }
+  throw new Error('ECDSA');
+}
+
+/** JWT для push-сервісу (aud — його адреса); кешується на 11 годин. */
+function vapidJwt_(aud, keys) {
+  var cache = CacheService.getScriptCache();
+  var ck = 'vapid:' + keys.pub.slice(0, 16) + ':' + aud;
+  var hit = cache.get(ck);
+  if (hit) return hit;
+  var enc = function (o) { return b64url_(Utilities.newBlob(JSON.stringify(o)).getBytes()); };
+  var head = enc({ typ: 'JWT', alg: 'ES256' });
+  var body = enc({ aud: aud, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: siteUrl_().replace(/\/$/, '') });
+  var input = head + '.' + body;
+  var jwt = input + '.' + b64url_(ecdsaSign_(Utilities.newBlob(input).getBytes(), keys.priv));
+  cache.put(ck, jwt, 11 * 3600);
+  return jwt;
+}

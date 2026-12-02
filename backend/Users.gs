@@ -385,6 +385,8 @@ function apiUserLogoutAll_(req) {
     var u = findUser_('id', me.id);
     u.sv = (Number(u.sv) || 0) + 1;
     saveUser_(u);
+    // push-підписки прив'язані до входів — прибираємо разом із ними
+    deleteWhere_(SHEETS.PUSH, function (x) { return x.userId === me.id; });
   });
   return { ok: true };
 }

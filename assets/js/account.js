@@ -23,11 +23,21 @@ export async function updateProfile(profile) {
   return d.user;
 }
 
+/** Вимкнути push цього пристрою перед виходом (щоб сповіщення не приходили після «Вийти»). */
+async function dropPush() {
+  try {
+    if (!('serviceWorker' in navigator) || !(await navigator.serviceWorker.getRegistration())) return;
+    const m = await import('./push.js');
+    await m.disablePush();
+  } catch (e) { /* не критично */ }
+}
+
 export async function logoutAll() {
+  await dropPush();
   try { await api('userLogoutAll', {}, { auth: false, retries: 0 }); } finally { clearSession(); }
 }
 
-export function logout() { clearSession(); }
+export async function logout() { await dropPush(); clearSession(); }
 
 /** Звіряє профіль із сервером (і заодно подовжує вхід). Без мережі — тихо лишає як є. */
 export async function refreshMe({ force = false } = {}) {

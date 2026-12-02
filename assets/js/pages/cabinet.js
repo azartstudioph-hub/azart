@@ -73,7 +73,7 @@ function profileEditor(u) {
 }
 
 function securityCard(u) {
-  const out = h('button', { class: 'btn btn-ghost btn-block', type: 'button', onclick: () => { logout(); location.href = 'index.html'; } }, icon('logout', 18), h('span', null, t('acc.logout')));
+  const out = h('button', { class: 'btn btn-ghost btn-block', type: 'button', onclick: async () => { await logout(); location.href = 'index.html'; } }, icon('logout', 18), h('span', null, t('acc.logout')));
   const outAll = h('button', { class: 'btn btn-ghost btn-block acc-danger', type: 'button' }, t('acc.logoutAll'));
   outAll.addEventListener('click', async () => {
     const ok = await confirmDialog({ title: t('acc.logoutAll'), text: t('acc.logoutAllText'), confirmText: t('acc.logoutAllBtn'), danger: true });

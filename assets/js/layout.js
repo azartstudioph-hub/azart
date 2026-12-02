@@ -5,6 +5,7 @@ import { t, getLang, setLang, applyI18n } from './i18n.js';
 import { initTheme, getMode, cycleMode } from './theme.js';
 import { getUser, onSessionChange, refreshMe } from './account.js';
 import { isAdminLoggedIn } from './api.js';
+import { inboxButton, startInbox } from './inbox.js';
 
 const NAV = [
   { id: 'home', href: 'index.html', key: 'nav.home' },
@@ -81,7 +82,7 @@ function initialsOf(name) {
 /** Адмін + тема + мова + налаштування + акаунт — використовується в усіх варіантах шапки. */
 function headerTools(account = true) {
   return h('div', { class: 'header-tools' }, account ? adminButton() : null, themeButton(), langToggle(),
-    account ? settingsButton() : null, account ? accountButton() : null);
+    account ? settingsButton() : null, account ? inboxButton() : null, account ? accountButton() : null);
 }
 
 export function buildHeader(active, { account = true } = {}) {
@@ -137,6 +138,7 @@ export function buildFooter() {
 export function mountLayout({ active = null, header = true, footer = true, account = true } = {}) {
   initTheme();
   refreshMe();                       // раз на кілька годин звіряє профіль і подовжує вхід
+  if (account) startInbox();         // «Скринька»: лічильник, оновлення, позначка переходу зі сповіщення
   if (header) {
     const host = document.getElementById('site-header');
     const el = buildHeader(active, { account });
@@ -159,6 +161,7 @@ export function backLink(href, labelKey) {
 export function mountBareLayout({ backHref, backKey, title = '', footer = true }) {
   initTheme();
   refreshMe();
+  startInbox();
   const { el, titleEl } = buildBareHeader({ backHref, backKey, title });
   const host = document.getElementById('site-header');
   if (host) host.replaceWith(el); else document.body.prepend(el);

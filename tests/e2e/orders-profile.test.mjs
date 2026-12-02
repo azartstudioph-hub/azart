@@ -114,7 +114,7 @@ test('шапка: «Налаштування» — тема й мова', async 
   assert.equal(await page.locator('.hdr-settings').getAttribute('class'), 'theme-btn hdr-settings is-active');
   await page.click('.stg-opt:has-text("Темна")');
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark');
-  assert.equal(await page.locator('.theme-btn:not(.hdr-settings)').getAttribute('title'), '☾ Темна тема', 'кнопка теми в шапці теж оновилась');
+  assert.equal(await page.locator('.theme-btn:not(.hdr-settings):not(.hdr-bell)').getAttribute('title'), '☾ Темна тема', 'кнопка теми в шапці теж оновилась');
   await page.reload();
   await page.waitForSelector('.stg-opt.is-active');
   assert.match(await page.locator('.stg-opt.is-active').first().textContent(), /Темна/);
