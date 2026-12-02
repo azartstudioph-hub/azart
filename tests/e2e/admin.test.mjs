@@ -50,17 +50,22 @@ test('вхід через Google: без пароля; чужий акаунт �
   assert.deepEqual(page.errors.filter((e) => !/401|403|UNAUTH|FORBIDDEN/.test(e)), []);
 });
 
-test('головна: кнопка «Сторінка адміністратора» бачить лише адміністратор', async () => {
+test('шапка: кнопку «Адмін» бачить лише адміністратор (на головній її більше немає)', async () => {
   const guest = await newPage(browser);
   await guest.goto(`${app.url}/index.html`);
-  await guest.waitForSelector('.site-header');
-  assert.equal(await guest.locator('#home-admin').isVisible(), false);
-  assert.equal(await guest.locator('.admin-link:visible').count(), 0);
+  await guest.waitForSelector('.site-header .hdr-settings');
+  assert.equal(await guest.locator('.hdr-admin').count(), 0);
+  assert.equal(await guest.locator('#home-admin, .admin-link').count(), 0);
 
   const admin = await newPage(browser, { admin: tok() });
-  await admin.goto(`${app.url}/index.html`);
-  await admin.waitForSelector('#home-admin:not([hidden])');
-  assert.equal(await admin.locator('.admin-link').getAttribute('href'), 'admin.html');
+  for (const url of ['index.html', 'orders.html', 'prices.html']) {
+    await admin.goto(`${app.url}/${url}`);
+    await admin.waitForSelector('.site-header .hdr-admin');
+    assert.equal(await admin.locator('.hdr-admin').getAttribute('href'), 'admin.html', url);
+  }
+  assert.equal(await admin.locator('#home-admin, .admin-link').count(), 0);
+  await admin.click('.hdr-admin');
+  await admin.waitForURL(/admin\.html/);
 });
 
 test('застарілий / підроблений токен веде на сторінку входу', async () => {

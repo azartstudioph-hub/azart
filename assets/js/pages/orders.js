@@ -1,13 +1,28 @@
-// Сторінка «Замовлення»: вибір дії (створити / переглянути) та садочка.
+// Сторінка «Замовлення».
+//  • гість — пропозиція увійти або зареєструватися;
+//  • батьки з профілем — садочок і група вже відомі: дві дії й відкриті бланки свого садочка;
+//  • адміністратор — як раніше: обидві дії для кожного садочка.
 import { mountLayout } from '../layout.js';
-import { t } from '../i18n.js';
-import { h, icon, buildUrl, $ } from '../util.js';
+import { t, getLang } from '../i18n.js';
+import { h, icon, buildUrl, fmtDateLong, $ } from '../util.js';
 import { CONFIG } from '../config.js';
+import { api, errorText, isAdminLoggedIn } from '../api.js';
+import { getUser, onSessionChange } from '../session.js';
+import { kindergartenLabel } from '../domain.js';
+import { groupLabel } from '../account-ui.js';
+import { albumTarget } from '../order-nav.js';
+import { loadInto } from '../ui.js';
+import { toast } from '../modal.js';
 
 mountLayout({ active: 'orders' });
 document.title = t('nav.orders') + ' — AZART';
 
-function card({ intent, iconName, titleKey, descKey, primary }) {
+const app = $('#app');
+const page = h('div', { class: 'container container-sm ord-page' });
+app.append(page);
+
+// --- адміністратор: вибір садочка, як було ------------------------------------
+function adminCard({ intent, iconName, titleKey, descKey, primary }) {
   return h('section', { class: 'ocard' + (primary ? ' is-primary' : ''), 'aria-labelledby': 'oc-' + intent },
     h('div', { class: 'ocard-head' },
       h('span', { class: 'ocard-ico' + (primary ? ' is-blue' : '') }, icon(iconName, 26)),
@@ -20,10 +35,106 @@ function card({ intent, iconName, titleKey, descKey, primary }) {
           h('span', null, kg), icon('arrowRight', 18))))));
 }
 
-$('#app').append(
-  h('div', { class: 'container container-sm' },
-    h('header', { class: 'page-head orders-head' },
-      h('h1', { class: 'page-title' }, t('orders.title'))),
+function renderAdmin() {
+  page.className = 'container container-sm';
+  page.replaceChildren(
+    h('header', { class: 'page-head orders-head' }, h('h1', { class: 'page-title' }, t('orders.title'))),
     h('div', { class: 'ocards' },
-      card({ intent: 'create', iconName: 'plus', titleKey: 'orders.createTitle', descKey: 'orders.createDesc', primary: true }),
-      card({ intent: 'view', iconName: 'eye', titleKey: 'orders.viewTitle', descKey: 'orders.viewDesc' }))));
+      adminCard({ intent: 'create', iconName: 'plus', titleKey: 'orders.createTitle', descKey: 'orders.createDesc', primary: true }),
+      adminCard({ intent: 'view', iconName: 'eye', titleKey: 'orders.viewTitle', descKey: 'orders.viewDesc' })));
+}
+
+// --- гість і неповний профіль ---------------------------------------------------
+function promo({ iconName, title, text, perks, actions }) {
+  return h('section', { class: 'ord-promo' },
+    h('span', { class: 'ord-promo-ico' }, icon(iconName, 28)),
+    h('h2', { class: 'ord-promo-title' }, title),
+    h('p', { class: 'ord-promo-text' }, text),
+    perks ? h('ul', { class: 'ord-perks' }, perks.map((p) => h('li', null, icon('check', 18), h('span', null, p)))) : null,
+    h('div', { class: 'ord-promo-actions' }, actions));
+}
+
+function renderGuest() {
+  page.className = 'container container-sm ord-page';
+  const next = encodeURIComponent('orders.html');
+  page.replaceChildren(
+    h('header', { class: 'page-head orders-head' }, h('h1', { class: 'page-title' }, t('nav.orders'))),
+    promo({
+      iconName: 'user', title: t('orders.guestTitle'), text: t('orders.guestText'),
+      perks: [t('orders.perk1'), t('orders.perk2'), t('orders.perk3')],
+      actions: [
+        h('a', { class: 'btn btn-primary btn-lg', href: 'login.html?next=' + next + '#register' }, t('orders.register')),
+        h('a', { class: 'btn btn-outline btn-lg', href: 'login.html?next=' + next }, t('orders.login'))]
+    }));
+}
+
+function renderIncomplete() {
+  page.className = 'container container-sm ord-page';
+  page.replaceChildren(
+    h('header', { class: 'page-head orders-head' }, h('h1', { class: 'page-title' }, t('nav.orders'))),
+    promo({
+      iconName: 'edit', title: t('orders.completeTitle'), text: t('orders.completeText'),
+      actions: [h('a', { class: 'btn btn-primary btn-lg', href: 'cabinet.html' }, t('orders.completeBtn'))]
+    }));
+}
+
+// --- батьки з профілем ------------------------------------------------------------
+function tile({ href, iconName, title, text, primary }) {
+  return h('a', { class: 'ord-tile' + (primary ? ' is-primary' : ''), href },
+    h('span', { class: 'ord-tile-ico' }, icon(iconName, 26)),
+    h('span', { class: 'ord-tile-body' }, h('span', { class: 'ord-tile-title' }, title), h('span', { class: 'ord-tile-text' }, text)),
+    h('span', { class: 'ord-tile-go' }, icon('arrowRight', 20)));
+}
+
+function blankRow(album) {
+  const go = h('button', { class: 'btn btn-primary btn-sm ord-blank-go', type: 'button' }, h('span', null, t('orders.orderBtn')), icon('arrowRight', 16));
+  go.addEventListener('click', async () => {
+    go.disabled = true;
+    try { location.href = await albumTarget(album, 'create'); } catch (e) { go.disabled = false; toast(errorText(e), 'error', 6000); }
+  });
+  return h('li', { class: 'ord-blank' },
+    h('span', { class: 'bdot is-open', 'aria-hidden': 'true' }),
+    h('div', { class: 'ord-blank-main' },
+      h('b', null, album.title),
+      h('span', null, icon('calendar', 15), album.deadline ? t('blanks.deadline', { date: fmtDateLong(album.deadline, getLang()) }) : t('blanks.noDeadline'))),
+    go);
+}
+
+function renderMember(u) {
+  page.className = 'container container-sm ord-page';
+  const kg = u.kindergarten;
+  const box = h('div', { class: 'ord-open-box' });
+  page.replaceChildren(
+    h('header', { class: 'page-head orders-head ord-head' },
+      h('h1', { class: 'page-title' }, t('nav.orders')),
+      h('div', { class: 'ord-who' },
+        icon('user', 16),
+        h('span', null, [kindergartenLabel(kg), groupLabel(u.groupName)].filter(Boolean).join(' · ')),
+        h('a', { href: 'cabinet.html' }, t('orders.change')))),
+    h('div', { class: 'ord-tiles' },
+      tile({ href: buildUrl('blanks.html', { sad: kg, intent: 'create' }), iconName: 'plus', title: t('orders.create'), text: t('orders.createHint'), primary: true }),
+      tile({ href: buildUrl('blanks.html', { sad: kg, intent: 'view' }), iconName: 'eye', title: t('orders.view'), text: t('orders.viewHint') })),
+    h('section', { class: 'ord-open', 'aria-labelledby': 'ord-open-title' },
+      h('h2', { class: 'ord-open-title', id: 'ord-open-title' }, t('orders.openTitle')),
+      box));
+  loadInto(box, () => api('listAlbums', { kindergarten: kg }), ({ albums }) => {
+    const open = albums.filter((a) => a.open);
+    if (!open.length) { box.append(h('div', { class: 'ord-open-none' }, icon('calendar', 22), h('p', null, t('orders.openNone')))); return; }
+    box.append(h('ul', { class: 'ord-blanks' }, open.map(blankRow)));
+  });
+}
+
+let shown = null;
+function render() {
+  const u = getUser();
+  // перемальовуємо лише коли змінилося те, що видно (подовження входу сторінку не чіпає)
+  const sig = [isAdminLoggedIn(), u && u.id, u && u.kindergarten, u && u.groupName, u && u.name].join('|');
+  if (sig === shown) return;
+  shown = sig;
+  if (isAdminLoggedIn()) renderAdmin();
+  else if (!u) renderGuest();
+  else if (!u.kindergarten || !u.groupName) renderIncomplete();
+  else renderMember(u);
+}
+render();
+onSessionChange(render);

@@ -4,6 +4,7 @@ import { CONFIG } from './config.js';
 import { t, getLang, setLang, applyI18n } from './i18n.js';
 import { initTheme, getMode, cycleMode } from './theme.js';
 import { getUser, onSessionChange, refreshMe } from './account.js';
+import { isAdminLoggedIn } from './api.js';
 
 const NAV = [
   { id: 'home', href: 'index.html', key: 'nav.home' },
@@ -22,8 +23,21 @@ function themeButton() {
     btn.setAttribute('aria-label', t(labels[m]));
   };
   btn.addEventListener('click', () => { cycleMode(); paint(); });
+  window.addEventListener('azart-theme', paint);
   paint();
   return btn;
+}
+
+/** «Адмін» — лише для адміністратора, який уже увійшов (клієнти кнопки не бачать). */
+function adminButton() {
+  if (!isAdminLoggedIn()) return null;
+  return h('a', { class: 'hdr-btn hdr-admin', href: 'admin.html', title: t('nav.adminTitle'), 'aria-label': t('nav.adminTitle') },
+    icon('lock', 17), h('span', { class: 'hdr-btn-text' }, t('nav.admin')));
+}
+
+function settingsButton() {
+  const here = location.pathname.split('/').pop();
+  return h('a', { class: 'theme-btn hdr-settings' + (here === 'settings.html' ? ' is-active' : ''), href: 'settings.html', title: t('nav.settings'), 'aria-label': t('nav.settings') }, icon('gear', 18));
 }
 
 function langToggle() {
@@ -64,9 +78,10 @@ function initialsOf(name) {
   return ((p[0] || '?')[0] + (p[1] ? p[1][0] : '')).toUpperCase();
 }
 
-/** Тема + мова + акаунт — використовується в усіх варіантах шапки. */
+/** Адмін + тема + мова + налаштування + акаунт — використовується в усіх варіантах шапки. */
 function headerTools(account = true) {
-  return h('div', { class: 'header-tools' }, themeButton(), langToggle(), account ? accountButton() : null);
+  return h('div', { class: 'header-tools' }, account ? adminButton() : null, themeButton(), langToggle(),
+    account ? settingsButton() : null, account ? accountButton() : null);
 }
 
 export function buildHeader(active, { account = true } = {}) {

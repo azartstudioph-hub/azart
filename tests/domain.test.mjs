@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseDriveFolderId, validateTypeRanges, normSize, compareGroups } from '../assets/js/domain.js';
+import { parseDriveFolderId, validateTypeRanges, normSize, compareGroups, groupNo } from '../assets/js/domain.js';
 
 test('parseDriveFolderId: різні види посилань і голий ID', () => {
   const id = '1AbCdEfGhIjKlMnOpQrStUvWxYz_-0123';
@@ -44,4 +44,10 @@ test('normSize / compareGroups', () => {
   assert.equal(normSize('10х15'), '10x15');
   assert.equal(normSize(' 30 X 45 '), '30x45');
   assert.deepEqual(['Група 10', 'Група 2', 'Група 1'].sort(compareGroups), ['Група 1', 'Група 2', 'Група 10']);
+});
+
+test('groupNo: номер групи з назви папки (для переходу батьків одразу у свою групу)', () => {
+  const cases = [['Група 5', 5], ['група 12', 12], ['Група №3 Сонечко', 3], ['5 група', 5], ['5-а група', 5], ['Групи 7', 7], ['7', 7], [' 13 ', 13],
+    ['Сонечко', null], ['Група', null], ['Група 123', null], ['', null], ['Випуск 2026', null]];
+  for (const [name, n] of cases) assert.equal(groupNo(name), n, name);
 });
