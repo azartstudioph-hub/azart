@@ -3,6 +3,7 @@ import { h, icon } from './util.js';
 import { CONFIG } from './config.js';
 import { t, getLang, setLang, applyI18n } from './i18n.js';
 import { initTheme, getMode, cycleMode } from './theme.js';
+import { getUser, onSessionChange, refreshMe } from './account.js';
 
 const NAV = [
   { id: 'home', href: 'index.html', key: 'nav.home' },
@@ -34,18 +35,47 @@ function langToggle() {
     }, l.toUpperCase())));
 }
 
-/** Тема + мова — використовується в усіх варіантах шапки. */
-function headerTools() {
-  return h('div', { class: 'header-tools' }, themeButton(), langToggle());
+/** Кнопка акаунта: «Увійти» або ім'я з кружечком-ініціалами (веде в кабінет). */
+function accountButton() {
+  const a = h('a', { class: 'acct-btn' });
+  const paint = () => {
+    const u = getUser();
+    if (u) {
+      const first = (u.name || '').trim().split(/\s+/)[0] || t('acc.cabinet');
+      a.href = 'cabinet.html';
+      a.className = 'acct-btn is-in';
+      a.title = t('acc.cabinet');
+      a.replaceChildren(h('span', { class: 'acct-ava', 'aria-hidden': 'true' }, initialsOf(u.name)), h('span', { class: 'acct-name' }, first));
+    } else {
+      const here = location.pathname.split('/').pop() || 'index.html';
+      a.href = /^(login|cabinet)\.html$/.test(here) ? 'login.html' : 'login.html?next=' + encodeURIComponent(here + location.search);
+      a.className = 'acct-btn';
+      a.title = t('acc.loginTitle');
+      a.replaceChildren(icon('user', 18), h('span', { class: 'acct-name' }, t('acc.login')));
+    }
+  };
+  paint();
+  onSessionChange(paint);
+  return a;
 }
 
-export function buildHeader(active) {
+function initialsOf(name) {
+  const p = String(name || '').trim().split(/\s+/).filter(Boolean);
+  return ((p[0] || '?')[0] + (p[1] ? p[1][0] : '')).toUpperCase();
+}
+
+/** Тема + мова + акаунт — використовується в усіх варіантах шапки. */
+function headerTools(account = true) {
+  return h('div', { class: 'header-tools' }, themeButton(), langToggle(), account ? accountButton() : null);
+}
+
+export function buildHeader(active, { account = true } = {}) {
   return h('header', { class: 'site-header' },
     h('div', { class: 'site-header-inner' },
       h('a', { class: 'logo', href: 'index.html', 'aria-label': 'AZART' }, 'AZART'),
       h('nav', { class: 'nav', 'aria-label': 'Main' },
         NAV.map((n) => h('a', { class: 'nav-link' + (n.id === active ? ' is-active' : ''), href: n.href, 'aria-current': n.id === active ? 'page' : null }, t(n.key)))),
-      headerTools()));
+      headerTools(account)));
 }
 
 /**
@@ -88,11 +118,13 @@ export function buildFooter() {
  * mountLayout({ active: 'home'|'orders'|'prices'|null, header: true, footer: true })
  * Шукає #site-header і #site-footer у сторінці; якщо немає — створює на початку/в кінці body.
  */
-export function mountLayout({ active = null, header = true, footer = true } = {}) {
+// account: false — без кнопки входу батьків (сторінки адміністратора мають свій вхід)
+export function mountLayout({ active = null, header = true, footer = true, account = true } = {}) {
   initTheme();
+  refreshMe();                       // раз на кілька годин звіряє профіль і подовжує вхід
   if (header) {
     const host = document.getElementById('site-header');
-    const el = buildHeader(active);
+    const el = buildHeader(active, { account });
     if (host) host.replaceWith(el); else document.body.prepend(el);
   }
   if (footer) {
@@ -111,6 +143,7 @@ export function backLink(href, labelKey) {
 /** Те саме, що mountLayout, але з простою шапкою (buildBareHeader). Повертає { titleEl }. */
 export function mountBareLayout({ backHref, backKey, title = '', footer = true }) {
   initTheme();
+  refreshMe();
   const { el, titleEl } = buildBareHeader({ backHref, backKey, title });
   const host = document.getElementById('site-header');
   if (host) host.replaceWith(el); else document.body.prepend(el);

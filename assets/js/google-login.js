@@ -7,7 +7,7 @@ import { loginWithGoogle, errorText, ApiError } from './api.js';
 
 let loading = null;
 
-function loadGsi() {
+export function loadGsi() {
   if (window.google && window.google.accounts && window.google.accounts.id) return Promise.resolve();
   if (!loading) {
     loading = new Promise((resolve, reject) => {

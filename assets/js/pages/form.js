@@ -12,6 +12,7 @@ import { draftKey, loadDraft, saveDraft, clearDraft, clearSelection, removeFromS
 import { createRowsEditor } from '../rows.js';
 import { openViewer } from '../viewer.js';
 import { payByCard, chooseCash } from '../payment.js';
+import { getUser, phoneLabel } from '../account.js';
 
 const q = params();
 const albumId = q.get('album') || '';
@@ -466,6 +467,12 @@ function start(album, prices) {
 
   // ---- запуск -------------------------------------------------------------------------
   restore();
+  // батьки увійшли в акаунт — ім'я й телефон уже відомі
+  const me = getUser();
+  if (me) {
+    if (!nameInput.value.trim() && me.name) nameInput.value = me.name;
+    if (!phoneInput.value.trim() && me.phone) phoneInput.value = phoneLabel(me.phone);
+  }
   refresh();
   if (q.get('scrollTo') === 'photo') setTimeout(() => scrollToEl(photoSection), 120);
 }

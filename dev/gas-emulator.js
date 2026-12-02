@@ -3,7 +3,7 @@
  * Мінімальний емулятор Google Apps Script для локальних тестів і dev-сервера.
  * Завантажує backend/*.gs у vm-контекст і підставляє фейкові сервіси:
  * SpreadsheetApp, PropertiesService, CacheService, LockService, Utilities,
- * ContentService, DriveApp, UrlFetchApp. Поведінка таблиці наближена до реальної:
+ * ContentService, DriveApp, UrlFetchApp, MailApp. Поведінка таблиці наближена до реальної:
  *  - у звичайних клітинках рядки на кшталт "0950000001" або "2026-10-30" стають
  *    числом/датою (як при ручному введенні), а у клітинках з форматом "@" — лишаються текстом;
  *  - вихід за межі аркуша кидає виняток.
@@ -145,6 +145,7 @@ function createGas(opts = {}) {
   const spreadsheets = new Map();
   const driveFiles = new Map();
   const logs = [];
+  const mails = [];   // листи, «надіслані» через MailApp (у dev-сервері видно на /__dev/mail)
   let lockHeld = false;
   const stats = { sheetCalls: 0 };
 
@@ -226,6 +227,10 @@ function createGas(opts = {}) {
     },
     ScriptApp: { getService: () => ({ getUrl: () => opts.serviceUrl || 'https://script.google.com/macros/s/DEV/exec' }) },
     Session: { getEffectiveUser: () => ({ getEmail: () => owner }) },
+    MailApp: {
+      sendEmail: (m) => { if (opts.mailFails) throw new Error('Service invoked too many times for one day: email.'); mails.push(Object.assign({ at: clock.t }, m)); if (opts.onMail) opts.onMail(m); },
+      getRemainingDailyQuota: () => 100 - mails.length
+    },
     UrlFetchApp: { fetch: (url, o) => {
       if (url.startsWith(TOKENINFO)) return devTokenInfo(decodeURIComponent(url.slice(TOKENINFO.length)), clock.t);
       return opts.fetch ? opts.fetch(url, o) : (() => { throw new Error('UrlFetchApp not stubbed: ' + url); })();
@@ -249,7 +254,7 @@ function createGas(opts = {}) {
   }
 
   return {
-    ctx, props, logs, clock, spreadsheets, driveFiles, post, postForm, stats,
+    ctx, props, logs, mails, clock, spreadsheets, driveFiles, post, postForm, stats,
     get ss() { return activeSs; },
     advance: (ms) => { clock.t += ms; },
     run: (name, ...args) => ctx[name](...args),

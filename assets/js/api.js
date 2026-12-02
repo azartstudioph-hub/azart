@@ -3,6 +3,7 @@
 import { CONFIG } from './config.js';
 import { t } from './i18n.js';
 import { store, sleep } from './util.js';
+import { getUserToken, setSession, clearSession } from './session.js';
 
 const TOKEN_KEY = 'azart_admin_token';
 
@@ -59,6 +60,9 @@ export async function api(action, params = {}, options = {}) {
     const token = getToken();
     if (token) body.token = token;
   }
+  // вхід батьків: сервер подовжує його, поки людина заходить на сайт
+  const utoken = getUserToken();
+  if (utoken && !body.utoken) body.utoken = utoken;
   const payload = JSON.stringify(body);
 
   let lastErr;
@@ -80,11 +84,13 @@ export async function api(action, params = {}, options = {}) {
       if (json && json.ok) {
         // сервер подовжив вхід адміністратора — зберігаємо новий токен
         if (json.renew && json.renew.token && auth) store.setJson(TOKEN_KEY, { token: json.renew.token, expiresAt: json.renew.expiresAt });
+        if (json.urenew && json.urenew.token && getUserToken() === body.utoken) setSession(json.urenew);
         return json.data;
       }
       const code = json && json.error ? json.error.code : 'INTERNAL';
       const msg = json && json.error ? json.error.message : t('err.server');
       if (code === 'UNAUTHORIZED') logout();
+      if (code === 'UNAUTHORIZED_USER' && getUserToken() === body.utoken) clearSession();
       throw new ApiError(code, msg);
     } catch (e) {
       clearTimeout(timer);

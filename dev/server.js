@@ -31,7 +31,7 @@ const DEV_GSI = `(() => {
       b.type = 'button'; b.className = 'dev-gsi-btn'; b.textContent = 'Увійти через Google (dev)';
       b.onclick = () => {
         const email = localStorage.getItem('dev_google_email') || 'azartstudioph@gmail.com';
-        cb && cb({ credential: 'dev.' + b64(JSON.stringify({ email, aud, email_verified: 'true', iss: 'accounts.google.com' })) });
+        cb && cb({ credential: 'dev.' + b64(JSON.stringify({ email, aud, email_verified: 'true', iss: 'accounts.google.com', sub: 'dev-' + email, name: localStorage.getItem('dev_google_name') || '' })) });
       };
       el.replaceChildren(b);
     },

@@ -8,7 +8,7 @@ import { CONFIG } from '../config.js';
 import { toast } from '../modal.js';
 import * as W from '../wix-import.js';
 
-mountLayout({ active: null });
+mountLayout({ active: null, account: false });
 document.title = t('imp.title') + ' — AZART';
 
 const app = $('#app');

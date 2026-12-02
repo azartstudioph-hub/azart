@@ -83,6 +83,9 @@ function selfTest() {
   check('Адміністратори', function () { var a = adminEmails_(); if (!a.length) throw new Error('не визначено: задайте ADMIN_EMAILS'); return a.join(', '); });
   check('Папка фото груп', function () { return groupPhotosFolder_().getName(); });
   check('Ціни', function () { return Object.keys(getPrices_()).length + ' ключів'; });
+  check('Ключі акаунтів батьків', function () { secretProp_(PROPS.USER_SECRET); secretProp_(PROPS.USER_TOKEN_SECRET); return 'є (не видаляйте їх)'; });
+  // Заодно просить дозвіл «Надсилати листи від вашого імені» — потрібен для кодів відновлення пароля
+  check('Листи (відновлення пароля)', function () { return 'сьогодні можна ще ' + MailApp.getRemainingDailyQuota(); });
   out.forEach(function (l) { console.log(l); });
   return out.join('\n');
 }

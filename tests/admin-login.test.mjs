@@ -61,18 +61,18 @@ test('забагато невдалих спроб — TOO_MANY', () => {
   assert.equal(login(g, 'azartstudioph@gmail.com').error.code, 'TOO_MANY');
 });
 
-test('вхід діє 14 днів і подовжується, поки адміністратор працює', () => {
+test('вхід діє 90 днів і подовжується, поки адміністратор працює', () => {
   const g = gas();
   const DAY = 24 * 3600 * 1000;
   const r = login(g, 'azartstudioph@gmail.com').data;
-  assert.ok(r.expiresAt - Date.now() > 13.9 * DAY, 'токен на 14 днів');
-  // через 13 днів без роботи — ще діє
-  g.advance(13 * DAY);
+  assert.ok(r.expiresAt - Date.now() > 89.9 * DAY, 'токен на 90 днів');
+  // через 89 днів без роботи — ще діє
+  g.advance(89 * DAY);
   const a = g.post({ action: 'getSettings', token: r.token });
   assert.equal(a.ok, true);
   assert.ok(a.renew && a.renew.token, 'старий токен — сервер видає новий');
-  // через ще 13 днів старий уже не діє, а подовжений — діє
-  g.advance(13 * DAY);
+  // через ще 89 днів старий уже не діє, а подовжений — діє
+  g.advance(89 * DAY);
   assert.equal(g.post({ action: 'getSettings', token: r.token }).error.code, 'UNAUTHORIZED');
   assert.equal(g.post({ action: 'getSettings', token: a.renew.token }).ok, true);
 });
