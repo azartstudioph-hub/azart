@@ -70,7 +70,8 @@ function apiSaveAlbum_(req) {
   var input = req.album;
   if (!input || typeof input !== 'object') fail_('BAD_REQUEST', 'Порожній бланк');
   var clean = validateAlbum_(input);
-  return withLock_(function () {
+  var created = null;
+  var out = withLock_(function () {
     var now = iso_();
     var rows = readAll_(SHEETS.ALBUMS);
     // назви бланків мають бути унікальними (без урахування регістру й зайвих пробілів)
@@ -93,8 +94,14 @@ function apiSaveAlbum_(req) {
     obj.createdAt = now;
     obj.updatedAt = now;
     appendRows_(SHEETS.ALBUMS, [obj]);
-    return { album: albumPublic_(albumFromRow_(obj)) };
+    created = albumFromRow_(obj);
+    return { album: albumPublic_(created) };
   });
+  // новий бланк — сповістити батьків цього садочка (галочка в адмінці)
+  if (created && req.notify === true) {
+    try { out.notified = notifyNewAlbum_(created); } catch (e) { console.error('Сповіщення про бланк: ' + (e && e.message)); out.notified = 0; }
+  }
+  return out;
 }
 
 function apiDeleteAlbum_(req) {

@@ -64,6 +64,9 @@ function setup() {
   var folder = groupPhotosFolder_();
   log.push('Папка для фото груп: ' + folder.getUrl());
 
+  // 7. Щоденні сповіщення (нагадування про кінець прийому замовлень)
+  log.push(installDailyTrigger_());
+
   log.push('Готово. Тепер: Deploy → New deployment → Web app → Execute as: Me, Who has access: Anyone.');
   log.forEach(function (l) { console.log(l); });
   return log.join('\n');
@@ -86,8 +89,28 @@ function selfTest() {
   check('Ключі акаунтів батьків', function () { secretProp_(PROPS.USER_SECRET); secretProp_(PROPS.USER_TOKEN_SECRET); return 'є (не видаляйте їх)'; });
   // Заодно просить дозвіл «Надсилати листи від вашого імені» — потрібен для кодів відновлення пароля
   check('Листи (відновлення пароля)', function () { return 'сьогодні можна ще ' + MailApp.getRemainingDailyQuota(); });
+  check('Щоденні сповіщення', function () {
+    var on = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'dailyNotifications'; });
+    if (!on) throw new Error('тригер не встановлено — запустіть setup');
+    return 'увімкнено';
+  });
+  check('Push від браузера', function () { vapidKeys_(); return 'ключі є'; });
+  check('Telegram-бот', function () {
+    if (!prop_(PROPS.TELEGRAM_BOT_TOKEN)) return 'не підключено (необов\'язково, див. docs/SETUP.md)';
+    setProp_(PROPS.TELEGRAM_BOT_NAME, '');
+    return '@' + tgBotName_();
+  });
   out.forEach(function (l) { console.log(l); });
   return out.join('\n');
+}
+
+/** Ставить щоденний запуск dailyNotifications (≈ 9:00 за Києвом); старий прибирає, щоб не дублювався. */
+function installDailyTrigger_() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'dailyNotifications') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('dailyNotifications').timeBased().everyDays(1).atHour(9).inTimezone(AZART.TZ).create();
+  return 'Щоденні сповіщення: увімкнено (≈ 9:00)';
 }
 
 /** Видалити «осиротілі» позиції (без замовлення) — обслуговування. */

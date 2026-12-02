@@ -184,6 +184,12 @@ function createGas(opts = {}) {
     remove: (k) => { map.delete(k); }
   });
 
+  const triggers = [];
+  function urlFetch(url, o) {
+    if (url.startsWith(TOKENINFO)) return devTokenInfo(decodeURIComponent(url.slice(TOKENINFO.length)), clock.t);
+    return opts.fetch ? opts.fetch(url, o || {}) : (() => { throw new Error('UrlFetchApp not stubbed: ' + url); })();
+  }
+
   const sandbox = {
     console: { log: (...a) => logs.push(a.join(' ')), error: (...a) => logs.push('ERR ' + a.join(' ')), warn: (...a) => logs.push('WARN ' + a.join(' ')) },
     Date: FakeDate,
@@ -225,16 +231,29 @@ function createGas(opts = {}) {
       getFolderById: (id) => { const f = driveFiles.get(id); if (!f || !f.createFile) throw new Error('No folder ' + id); return f; },
       getFileById: (id) => { const f = driveFiles.get(id); if (!f) throw new Error('No file ' + id); return f; }
     },
-    ScriptApp: { getService: () => ({ getUrl: () => opts.serviceUrl || 'https://script.google.com/macros/s/DEV/exec' }) },
+    ScriptApp: {
+      getService: () => ({ getUrl: () => opts.serviceUrl || 'https://script.google.com/macros/s/DEV/exec' }),
+      getProjectTriggers: () => triggers.slice(),
+      deleteTrigger: (t) => { const i = triggers.indexOf(t); if (i >= 0) triggers.splice(i, 1); },
+      newTrigger: (fn) => {
+        const spec = { fn };
+        const b = {
+          timeBased: () => b, everyDays: (n) => { spec.everyDays = n; return b; }, atHour: (h) => { spec.atHour = h; return b; },
+          inTimezone: (tz) => { spec.tz = tz; return b; }, nearMinute: () => b, after: (ms) => { spec.after = ms; return b; },
+          create: () => { const t = { spec, getHandlerFunction: () => fn, getUniqueId: () => String(triggers.length) }; triggers.push(t); return t; }
+        };
+        return b;
+      }
+    },
     Session: { getEffectiveUser: () => ({ getEmail: () => owner }) },
     MailApp: {
       sendEmail: (m) => { if (opts.mailFails) throw new Error('Service invoked too many times for one day: email.'); mails.push(Object.assign({ at: clock.t }, m)); if (opts.onMail) opts.onMail(m); },
       getRemainingDailyQuota: () => 100 - mails.length
     },
-    UrlFetchApp: { fetch: (url, o) => {
-      if (url.startsWith(TOKENINFO)) return devTokenInfo(decodeURIComponent(url.slice(TOKENINFO.length)), clock.t);
-      return opts.fetch ? opts.fetch(url, o) : (() => { throw new Error('UrlFetchApp not stubbed: ' + url); })();
-    } }
+    UrlFetchApp: {
+      fetch: (url, o) => urlFetch(url, o),
+      fetchAll: (reqs) => reqs.map((r) => urlFetch(r.url, r))
+    }
   };
   const ctx = vm.createContext(sandbox);
 
@@ -254,7 +273,7 @@ function createGas(opts = {}) {
   }
 
   return {
-    ctx, props, logs, mails, clock, spreadsheets, driveFiles, post, postForm, stats,
+    ctx, props, logs, mails, clock, spreadsheets, driveFiles, post, postForm, stats, triggers,
     get ss() { return activeSs; },
     advance: (ms) => { clock.t += ms; },
     run: (name, ...args) => ctx[name](...args),

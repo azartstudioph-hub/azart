@@ -3,7 +3,7 @@
 import { h, icon, uid } from '../util.js';
 import { t, tv, plural } from '../i18n.js';
 import { api, errorText, ApiError } from '../api.js';
-import { openModal } from '../modal.js';
+import { openModal, toast } from '../modal.js';
 import { CONFIG } from '../config.js';
 import { TYPES, SIZES, FORMATS, TYPE_PORTRAIT, parseDriveFolderId, validateTypeRanges, compareGroups } from '../domain.js';
 import { getGroups, getPhotos } from '../drive.js';
@@ -136,6 +136,9 @@ export function openBlankModal({ album = null, prices = {} } = {}) {
     });
 
     const deadlineInput = h('input', { class: 'input bm-lg', type: 'date', id: 'bm-deadline', value: album && album.deadline ? album.deadline : '' });
+    // новий бланк — сповістити батьків цього садочка («Скринька», Telegram, push, email)
+    const notifyInput = h('input', { type: 'checkbox', id: 'bm-notify', checked: true });
+    const notifyRow = editing ? null : h('label', { class: 'check bm-notify' }, notifyInput, h('span', null, t('blank.notify')));
     const submitErr = h('div', { class: 'field-error bm-err', hidden: true, role: 'alert' });
 
     const rangesBtn = h('button', { class: 'btn btn-outline', type: 'button' });
@@ -153,6 +156,7 @@ export function openBlankModal({ album = null, prices = {} } = {}) {
           h('p', { class: 'bm-hint' }, t('blank.driveHint')),
           h('div', { class: 'bm-drive-row' }, driveBtn, driveStatus)),
         h('div', { class: 'bm-field' }, h('label', { class: 'bm-label', for: 'bm-deadline' }, t('blank.deadline')), deadlineInput)),
+      notifyRow,
       submitErr,
       h('div', { class: 'bm-bar' }, rangesBtn, submitBtn));
 
@@ -387,7 +391,8 @@ export function openBlankModal({ album = null, prices = {} } = {}) {
           discountEnabled: discountInput.checked,
           typeRanges: state.ranges.filter((r) => r.from !== null && r.to !== null && r.type).map((r) => ({ from: r.from, to: r.to, type: r.type, group: r.group || '' }))
         };
-        const r = await api('saveAlbum', { album: payload }, { retries: 0 });
+        const r = await api('saveAlbum', { album: payload, notify: !editing && notifyInput.checked }, { retries: 0 });
+        if (r.notified) toast(t('blank.notified', { n: r.notified }), 'success');
         result = r.album;
         m.close('saved');
       } catch (e) {

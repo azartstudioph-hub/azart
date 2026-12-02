@@ -83,6 +83,18 @@ function routes_() { return {
   userLogoutAll:    { fn: apiUserLogoutAll_ },
   userResetRequest: { fn: apiUserResetRequest_ },
   userResetConfirm: { fn: apiUserResetConfirm_ },
+  // сповіщення
+  notifList:        { fn: apiNotifList_ },
+  notifRead:        { fn: apiNotifRead_ },
+  notifSettings:    { fn: apiNotifSettings_ },
+  notifPrefs:       { fn: apiNotifPrefs_ },
+  notifTest:        { fn: apiNotifTest_ },
+  tgLink:           { fn: apiTgLink_ },
+  tgCheck:          { fn: apiTgCheck_ },
+  tgUnlink:         { fn: apiTgUnlink_ },
+  pushKey:          { fn: apiPushKey_ },
+  pushSubscribe:    { fn: apiPushSubscribe_ },
+  pushUnsubscribe:  { fn: apiPushUnsubscribe_ },
   // адміністратор
   adminOverview:    { fn: apiAdminOverview_, admin: true },
   saveAlbum:        { fn: apiSaveAlbum_, admin: true },
