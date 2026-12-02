@@ -40,8 +40,16 @@ var AZART = {
     maxUploadBytes: 3000000
   },
 
-  TOKEN_TTL_SEC: 14 * 24 * 60 * 60,   // вхід адміністратора діє 14 днів ...
+  TOKEN_TTL_SEC: 90 * 24 * 60 * 60,   // вхід адміністратора діє 90 днів від останнього заходу ...
   TOKEN_RENEW_SEC: 24 * 60 * 60,      // ... і подовжується, якщо він старший за добу і ним користуються
+  // Акаунти батьків: вхід «один раз і назавжди» — понад рік, подовжується щодня, коли людина заходить
+  USER_TOKEN_TTL_SEC: 400 * 24 * 60 * 60,
+  USER_TOKEN_RENEW_SEC: 24 * 60 * 60,
+  USER_PASS_MIN: 8,
+  USER_PASS_ITER: 600,               // повторів HMAC для відбитка пароля (уповільнює підбір)
+  USER_LOGIN_MAX_FAILS: 10,          // невдалих спроб для одного телефону/пошти ...
+  USER_LOGIN_WINDOW_SEC: 15 * 60,    // ... за 15 хвилин => пауза
+  USER_RESET_TTL_SEC: 30 * 60,       // код відновлення пароля діє 30 хвилин
   LOGIN_MAX_FAILS: 10,          // невдалих спроб ...
   LOGIN_WINDOW_SEC: 10 * 60,    // ... за такий проміжок => блокування
   IDEMPOTENCY_TTL_SEC: 6 * 60 * 60,
@@ -55,7 +63,8 @@ var SHEETS = {
   ITEMS: 'OrderItems',
   PRICES: 'Prices',
   SETTINGS: 'Settings',
-  GROUP_PHOTOS: 'GroupPhotos'
+  GROUP_PHOTOS: 'GroupPhotos',
+  USERS: 'Users'
 };
 
 /**
@@ -77,7 +86,9 @@ SCHEMAS[SHEETS.ORDERS] = [
   ['groupFolderId', 's'], ['groupName', 's'], ['createdAt', 's'],
   ['totalPrice', 'n'], ['totalPhotos', 'n'], ['isFullSession', 'b'],
   // оплата: payMethod — 'card' | 'cash' | '' (не обрано); payStatus — 'paid' | 'refunded' | ''
-  ['payMethod', 's'], ['payStatus', 's'], ['paidAt', 's'], ['payRef', 's'], ['payId', 's'], ['payAmount', 'n']
+  ['payMethod', 's'], ['payStatus', 's'], ['paidAt', 's'], ['payRef', 's'], ['payId', 's'], ['payAmount', 'n'],
+  // акаунт, з якого зроблено замовлення ('' — без входу)
+  ['userId', 's']
 ];
 SCHEMAS[SHEETS.ITEMS] = [
   ['id', 's'], ['orderId', 's'],
@@ -86,6 +97,14 @@ SCHEMAS[SHEETS.ITEMS] = [
 ];
 SCHEMAS[SHEETS.PRICES] = [['key', 's'], ['value', 'n']];
 SCHEMAS[SHEETS.SETTINGS] = [['key', 's'], ['value', 's']];
+// Акаунти батьків. passHash — лише відбиток пароля (сам пароль ніде не зберігається);
+// sv — версія входів: збільшується при зміні пароля чи «Вийти на всіх пристроях».
+// emailVerified — пошту підтверджено (вхід Google або код із листа).
+SCHEMAS[SHEETS.USERS] = [
+  ['id', 's'], ['name', 's'], ['phone', 's'], ['email', 's'], ['kindergarten', 's'], ['groupName', 's'],
+  ['createdAt', 's'], ['lastLogin', 's'], ['status', 's'], ['googleId', 's'], ['emailVerified', 'b'], ['sv', 'n'],
+  ['passHash', 's'], ['resetHash', 's'], ['resetExp', 'n'], ['resetTries', 'n']
+];
 SCHEMAS[SHEETS.GROUP_PHOTOS] = [
   ['id', 's'], ['kindergarten', 's'], ['groupKey', 's'],
   ['photoUrl', 's'], ['updatedAt', 's']
@@ -132,6 +151,9 @@ var PROPS = {
   ADMIN_PASSWORD: 'ADMIN_PASSWORD',
   DEV_PASSWORD_LOGIN: 'DEV_PASSWORD_LOGIN',
   TOKEN_SECRET: 'TOKEN_SECRET',            // створюється автоматично
+  // Акаунти батьків (створюються автоматично; не видаляйте — інакше паролі й входи перестануть діяти)
+  USER_SECRET: 'USER_SECRET',
+  USER_TOKEN_SECRET: 'USER_TOKEN_SECRET',
   SHEET_ID: 'SHEET_ID',                    // якщо скрипт не прив'язаний до таблиці
   GROUP_PHOTOS_FOLDER_ID: 'GROUP_PHOTOS_FOLDER_ID',
   // Ключі LiqPay (кабінет LiqPay → магазин → «API»). Лише тут, ніколи в коді сайту.

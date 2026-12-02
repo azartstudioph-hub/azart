@@ -39,6 +39,8 @@ function doPost(e) {
     var out = { ok: true, data: route.fn(req) };
     // Адміністратор працює — подовжуємо вхід, щоб не викидало посеред роботи.
     if (route.admin) { var renew = renewToken_(req.token); if (renew) out.renew = renew; }
+    // Користувач заходить на сайт — подовжуємо його вхід (раз на добу), щоб не викидало ніколи.
+    if (req.utoken) { var urenew = renewUserToken_(req); if (urenew) out.urenew = urenew; }
     return json_(out);
   } catch (err) {
     if (err instanceof ApiError_) {
@@ -71,6 +73,16 @@ function routes_() { return {
   siteInfo:         { fn: apiSiteInfo_ },
   choosePayment:    { fn: apiChoosePayment_ },
   checkPayment:     { fn: apiCheckPayment_ },
+  // акаунти батьків
+  userRegister:     { fn: apiUserRegister_ },
+  userLogin:        { fn: apiUserLogin_ },
+  userGoogle:       { fn: apiUserGoogle_ },
+  userMe:           { fn: apiUserMe_ },
+  userUpdate:       { fn: apiUserUpdate_ },
+  userPassword:     { fn: apiUserPassword_ },
+  userLogoutAll:    { fn: apiUserLogoutAll_ },
+  userResetRequest: { fn: apiUserResetRequest_ },
+  userResetConfirm: { fn: apiUserResetConfirm_ },
   // адміністратор
   adminOverview:    { fn: apiAdminOverview_, admin: true },
   saveAlbum:        { fn: apiSaveAlbum_, admin: true },
@@ -84,6 +96,8 @@ function routes_() { return {
   importData:       { fn: apiImportData_, admin: true },
   migrateWixPhotos: { fn: apiMigrateWixPhotos_, admin: true },
   getSettings:      { fn: apiGetSettings_, admin: true },
+  adminListUsers:   { fn: apiAdminListUsers_, admin: true },
+  adminResetUserPassword: { fn: apiAdminResetUserPassword_, admin: true },
   saveSettings:     { fn: apiSaveSettings_, admin: true }
 }; }
 
@@ -518,6 +532,7 @@ function apiCreateOrder_(req) {
   if (reqId && !/^[\w-]{8,64}$/.test(reqId)) fail_('BAD_REQUEST', 'Некоректний requestId');
   if (!rateLimit_('createOrder', 90, 60)) fail_('TOO_MANY', 'Забагато запитів. Спробуйте за хвилину.');
   var admin = isAdmin_(req.token);
+  var user = req.utoken ? currentUser_(req) : null;
 
   return withLock_(function () {
     var cache = CacheService.getScriptCache();
@@ -552,7 +567,7 @@ function apiCreateOrder_(req) {
         id: id, secret: secret, albumId: album.id, clientName: clean.clientName, phone: clean.phone,
         comment: clean.comment, status: AZART.STATUSES[0], groupFolderId: clean.groupFolderId,
         groupName: clean.groupName, createdAt: createdAt, totalPrice: calc.total,
-        totalPhotos: calc.totalPhotos, isFullSession: calc.fullSession
+        totalPhotos: calc.totalPhotos, isFullSession: calc.fullSession, userId: user ? user.id : ''
       }]);
     } catch (e) {
       try { deleteWhere_(SHEETS.ITEMS, function (r) { return r.orderId === id; }); } catch (e2) { /* ignore */ }
