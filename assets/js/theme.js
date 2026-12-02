@@ -22,10 +22,16 @@ export function applyTheme(mode = getMode()) {
   document.documentElement.dataset.themeMode = mode;
 }
 
+export function setMode(mode) {
+  if (!MODES.includes(mode)) return;
+  store.set(KEY, mode);
+  applyTheme(mode);
+  try { window.dispatchEvent(new CustomEvent('azart-theme', { detail: mode })); } catch (e) { /* ignore */ }
+}
+
 export function cycleMode() {
   const next = MODES[(MODES.indexOf(getMode()) + 1) % MODES.length];
-  store.set(KEY, next);
-  applyTheme(next);
+  setMode(next);
   return next;
 }
 

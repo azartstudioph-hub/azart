@@ -23,7 +23,8 @@ test('сторінка груп: картка групи має власний �
 
 const PAGES = [
   ['index.html', '#app'],
-  ['orders.html', '.ocard'],
+  ['orders.html', '.ord-promo, .ocard, .ord-tile'],
+  ['settings.html', '.stg-card'],
   ['prices.html', '.prices-card, .pcard, table, .state'],
   ['blanks.html?sad=' + encodeURIComponent('Сад 7') + '&intent=view', '.state, .bcard, .blank-card, article'],
 ];

@@ -37,6 +37,13 @@ export function groupNumber(name) {
   return m ? Number(m[1]) : Infinity;
 }
 
+/** Номер групи з назви папки: «Група 5», «5 група», «група №5 Сонечко», «5» → 5; інакше null. */
+export function groupNo(name) {
+  const s = String(name || '');
+  const m = s.match(/груп[аи]\D{0,4}(\d{1,2})(?!\d)/i) || s.match(/(?:^|\D)(\d{1,2})\s*-?\s*(?:а\s*)?груп/i) || s.match(/^\D*?(\d{1,2})\D*$/);
+  return m ? Number(m[1]) : null;
+}
+
 export function compareGroups(a, b) {
   const na = groupNumber(a), nb = groupNumber(b);
   if (na !== nb) return na < nb ? -1 : 1;

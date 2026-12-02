@@ -4,31 +4,18 @@ import { t, getLang } from '../i18n.js';
 import { h, icon, params, buildUrl, fmtDateLong, $ } from '../util.js';
 import { api, errorText } from '../api.js';
 import { loadInto } from '../ui.js';
-import { getGroups } from '../drive.js';
+import { albumTarget } from '../order-nav.js';
+import { getUser } from '../session.js';
 import { toast } from '../modal.js';
 import { CONFIG } from '../config.js';
 
 mountLayout({ active: 'orders' });
 
 const q = params();
-const sad = q.get('sad') || CONFIG.KINDERGARTENS[0];
+const me = getUser();
+const sad = q.get('sad') || (me && me.kindergarten) || CONFIG.KINDERGARTENS[0];
 const intent = q.get('intent') === 'view' ? 'view' : 'create';
 document.title = `${sad} — AZART`;
-
-/** Куди вести після натискання «Відкрити». */
-async function resolveTarget(album) {
-  const page = intent === 'view' ? 'album-orders.html' : 'form.html';
-  const direct = buildUrl(page, { album: album.id });
-  if (!album.driveFolderId) return direct;
-  try {
-    const groups = await getGroups(album.driveFolderId);
-    if (groups.length > 0) return buildUrl('groups.html', { album: album.id, intent });
-  } catch (e) {
-    // Не вдалося прочитати Drive: у режимі створення відкриваємо форму (як у Wix).
-    if (intent === 'view') throw e;
-  }
-  return direct;
-}
 
 function albumCard(album) {
   const closed = !album.open;
@@ -43,7 +30,7 @@ function albumCard(album) {
     const label = btn.textContent;
     btn.replaceChildren(h('span', { class: 'spin' }));
     try {
-      location.href = await resolveTarget(album);
+      location.href = await albumTarget(album, intent);
     } catch (e) {
       toast(errorText(e), 'error', 6000);
       btn.disabled = false;
