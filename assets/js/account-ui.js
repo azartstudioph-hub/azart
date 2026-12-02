@@ -74,6 +74,30 @@ export function passwordField({ label, autocomplete = 'current-password', genera
   return f;
 }
 
+/** Кількість груп у садочку (config.js → KINDERGARTEN_GROUPS; для «Іншого» — 20). */
+export function groupCount(kindergarten) {
+  const map = CONFIG.KINDERGARTEN_GROUPS || {};
+  return Number(map[kindergarten]) || 20;
+}
+
+/** Група для показу: «група 5» (старі записи з назвою — як є). */
+export const groupLabel = (g) => (/^\d+$/.test(String(g || '')) ? t('acc.groupN', { n: g }) : String(g || ''));
+
+/** Номер групи: спадний список 1…N залежно від садочка; без садочка — неактивний. */
+function groupSelect(value) {
+  const sel = h('select', { class: 'select', name: 'group' });
+  sel.fill = (kindergarten, keep) => {
+    const n = kindergarten ? groupCount(kindergarten) : 0;
+    const cur = keep !== undefined ? String(keep) : sel.value;
+    sel.replaceChildren(h('option', { value: '' }, t(n ? 'acc.groupPick' : 'acc.groupFirst')));
+    for (let i = 1; i <= n; i++) sel.append(h('option', { value: String(i) }, String(i)));
+    sel.value = n && Number(cur) >= 1 && Number(cur) <= n ? String(Number(cur)) : '';
+    sel.disabled = !n;
+  };
+  sel.fill('', value);
+  return sel;
+}
+
 /** Садочок: список із налаштувань сайту і «Інший» з полем для назви. */
 function kindergartenSelect(value) {
   const list = CONFIG.KINDERGARTENS || [];
@@ -99,7 +123,11 @@ export function profileFields(user = {}, { emailLocked = false } = {}) {
   const phone = h('input', { class: 'input', type: 'tel', name: 'tel', inputmode: 'tel', autocomplete: 'tel', maxlength: '30', placeholder: '063 123 45 67', value: phoneLabel(user.phone) });
   const email = h('input', { class: 'input', type: 'email', name: 'email', autocomplete: 'email', maxlength: '120', placeholder: 'name@gmail.com', value: user.email || '', disabled: emailLocked });
   const kg = kindergartenSelect(user.kindergarten || '');
-  const group = h('input', { class: 'input', type: 'text', name: 'group', maxlength: '80', placeholder: t('acc.groupPh'), value: user.groupName || '' });
+  const group = groupSelect(user.groupName || '');
+  const syncGroups = (keep) => group.fill(kg.value(), keep);
+  syncGroups(user.groupName || '');
+  kg.select.addEventListener('change', () => syncGroups());
+  kg.querySelector('.acc-kg-other').addEventListener('input', () => syncGroups());
   const f = {
     name: field(t('acc.name'), name),
     phone: field(t('acc.phone'), phone),
@@ -120,7 +148,7 @@ export function profileFields(user = {}, { emailLocked = false } = {}) {
       phone: normPhone(phone.value),
       email: email.value.trim().toLowerCase(),
       kindergarten: kg.value(),
-      groupName: group.value.trim().replace(/\s+/g, ' ')
+      groupName: group.value
     };
     if (p.name.length < 2) bad(f.name, 'acc.errName');
     if (!p.phone) bad(f.phone, 'acc.errPhone');

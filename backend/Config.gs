@@ -18,6 +18,9 @@ var AZART = {
   FORMATS: ['Друковані', 'Електронні', 'Друковані + електронні'],
   STATUSES: ['Нове', 'В роботі', 'Готово'],
   KINDERGARTENS_DEFAULT: ['Сад 1', 'Сад 7'],
+  // Кількість груп у садочку (номер групи в акаунті — 1…N; має збігатися з assets/js/config.js)
+  KINDERGARTEN_GROUPS: { 'Сад 1': 13, 'Сад 7': 16 },
+  KINDERGARTEN_GROUPS_OTHER: 20,
 
   FORMAT_PRINT: 'Друковані',
   FORMAT_DIGITAL: 'Електронні',

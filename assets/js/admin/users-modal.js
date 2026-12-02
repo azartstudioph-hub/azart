@@ -5,6 +5,7 @@ import { api, errorText } from '../api.js';
 import { openModal, confirmDialog, toast } from '../modal.js';
 import { kindergartenLabel } from '../domain.js';
 import { phoneLabel } from '../account.js';
+import { groupLabel } from '../account-ui.js';
 
 export function openUsersModal() {
   const search = h('input', { class: 'input', type: 'search', placeholder: t('usr.search'), 'aria-label': t('usr.search'), autofocus: true });
@@ -40,7 +41,7 @@ export function openUsersModal() {
       h('div', { class: 'usr-main' },
         h('b', null, u.name || '—', u.google ? h('span', { class: 'usr-g', title: 'Google' }, 'G') : null),
         h('span', null, [phoneLabel(u.phone), u.email].filter(Boolean).join(' · ') || '—'),
-        h('span', { class: 'usr-meta' }, [kindergartenLabel(u.kindergarten), u.groupName].filter(Boolean).join(', ') || t('usr.noKg'),
+        h('span', { class: 'usr-meta' }, [kindergartenLabel(u.kindergarten), groupLabel(u.groupName)].filter(Boolean).join(', ') || t('usr.noKg'),
           ' · ', t('usr.since', { date: fmtDateShort(u.createdAt) }))),
       reset);
   }
