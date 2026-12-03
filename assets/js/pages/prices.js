@@ -8,7 +8,7 @@ import { formatMoney } from '../pricing.js';
 import { SIZES } from '../domain.js';
 
 mountLayout({ active: 'prices' });
-document.title = t('nav.prices') + ' — AZART';
+document.title = t('nav.prices') + ' — ' + t('seo.suffix');
 
 const money = (v) => `${formatMoney(v, { group: false })} ${t('common.currency')}`;
 

@@ -15,7 +15,7 @@ import { loadInto } from '../ui.js';
 import { toast } from '../modal.js';
 
 mountLayout({ active: 'orders' });
-document.title = t('nav.orders') + ' — AZART';
+document.title = t('nav.orders') + ' — ' + t('seo.suffix');
 
 const app = $('#app');
 const page = h('div', { class: 'container container-sm ord-page' });
