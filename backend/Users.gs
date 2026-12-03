@@ -177,6 +177,7 @@ function userPublic_(u) {
     id: u.id, name: u.name || '', phone: u.phone || '', email: u.email || '',
     kindergarten: u.kindergarten || '', groupName: u.groupName || '',
     google: !!u.googleId, hasPassword: !!u.passHash, complete: userComplete_(u),
+    hideOrders: u.hideOrders === true,
     createdAt: u.createdAt || ''
   };
 }
@@ -379,6 +380,18 @@ function apiUserPassword_(req) {
 }
 
 /** «Вийти на всіх пристроях»: усі видані входи цього користувача перестають діяти. */
+/** { hideOrders: true|false } — приховати свої замовлення від інших батьків. */
+function apiUserPrivacy_(req) {
+  var me = requireUser_(req);
+  var u = withLock_(function () {
+    var x = findUser_('id', me.id);
+    if (typeof req.hideOrders === 'boolean') x.hideOrders = req.hideOrders;
+    saveUser_(x);
+    return x;
+  });
+  return { user: userPublic_(u) };
+}
+
 function apiUserLogoutAll_(req) {
   var me = requireUser_(req);
   withLock_(function () {

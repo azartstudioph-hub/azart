@@ -1,5 +1,5 @@
 // Push від браузера: підписка цього пристрою і дані для service worker (sw.js).
-// Сервер лише «будить» браузер, а sw.js сам читає нові сповіщення зі «Скриньки» —
+// Сервер лише «будить» браузер, а sw.js сам читає нові сповіщення з сервера —
 // тому йому потрібні адреса сервера й токен входу (зберігаються в IndexedDB цього сайту).
 import { CONFIG } from './config.js';
 import { api } from './api.js';
@@ -99,4 +99,26 @@ export async function disablePush() {
   }
   await idbSet('cfg', undefined).catch(() => {});
   return settings;
+}
+
+/**
+ * Запит дозволу саме в обробнику натискання (браузери дозволяють його лише у відповідь на дію людини).
+ * Повертає Promise зі станом дозволу або null, якщо push тут недоступний.
+ */
+export function askPermissionNow() {
+  if (pushSupport() !== 'ok') return Promise.resolve(null);
+  if (Notification.permission !== 'default') return Promise.resolve(Notification.permission);
+  try { return Promise.resolve(Notification.requestPermission()); } catch (e) { return Promise.resolve(null); }
+}
+
+const within = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r('timeout'), ms))]);
+
+/** Після реєстрації: якщо людина дозволила — одразу підписати цей пристрій (не затримуючи перехід надовго). */
+export async function autoEnablePush(permission) {
+  try {
+    const perm = await within(permission, 8000);
+    if (perm !== 'granted') return false;
+    const r = await within(enablePush(), 8000);
+    return r !== 'timeout';
+  } catch (e) { return false; }
 }

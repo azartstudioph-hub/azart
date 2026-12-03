@@ -1,10 +1,10 @@
-// Налаштування сайту: сповіщення (для тих, хто увійшов), тема й мова.
+// Налаштування сайту, вкладки: «Сповіщення» (способи й типи), «Конфіденційність», «Система» (тема, мова).
 import { mountLayout } from '../layout.js';
 import { t, getLang, setLang } from '../i18n.js';
 import { h, icon, $ } from '../util.js';
 import { getMode, setMode } from '../theme.js';
 import { api, errorText, ApiError } from '../api.js';
-import { getUser, onSessionChange } from '../session.js';
+import { getUser, setUser, onSessionChange } from '../session.js';
 import { toast } from '../modal.js';
 import { openInbox } from '../inbox.js';
 import { pushSupport, pushPermission, currentSubscription, enablePush, disablePush } from '../push.js';
@@ -50,7 +50,7 @@ function notifyRow(iconEl, title, statusEl, actionEl) {
 function busy(btn, on) { btn.disabled = on; btn.classList.toggle('is-busy', on); }
 
 function notifySection() {
-  const box = h('section', { class: 'stg-card stg-notify', id: 'notify' });
+  const box = h('section', { class: 'stg-card stg-notify' });
   const head = h('div', { class: 'stg-text' }, h('h2', null, t('ntf.title')), h('p', null, t('ntf.sub')));
   const rows = h('div', { class: 'ntf-rows' }, h('div', { class: 'ntf-loading' }, h('span', { class: 'spin' })));
   box.append(head, rows);
@@ -67,7 +67,7 @@ function notifySection() {
 
   async function render() {
     const s = settings;
-    // 1. Скринька на сайті — завжди
+    // 1. На сайті («Сповіщення» в шапці) — завжди
     const inboxBtn = h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: openInbox }, t('ntf.open'));
     const list = [notifyRow(icon('bell', 20), t('ntf.inbox'), h('span', { class: 'ntf-status is-on' }, t('ntf.always')), inboxBtn)];
 
@@ -153,6 +153,30 @@ function notifySection() {
       finally { busy(test, false); }
     });
     rows.replaceChildren(...list, h('div', { class: 'ntf-foot' }, h('p', null, t('ntf.note')), test));
+    renderTypes();
+  }
+
+  // які сповіщення отримувати (типи, вимкнені адміністратором, не показуються)
+  const typesBox = h('section', { class: 'stg-card stg-notify' },
+    h('div', { class: 'stg-text' }, h('h2', null, t('ntf.typesTitle')), h('p', null, t('ntf.typesSub'))));
+  const typeRows = h('div', { class: 'ntf-rows' });
+  typesBox.append(typeRows);
+  function renderTypes() {
+    const ty = settings.types || { available: [], off: [] };
+    const off = new Set(ty.off);
+    typeRows.replaceChildren(...ty.available.map((key) => {
+      const sw = h('input', { type: 'checkbox', class: 'ntf-switch', role: 'switch', checked: !off.has(key), 'aria-label': t('ntf.type.' + key) });
+      sw.addEventListener('change', async () => {
+        sw.disabled = true;
+        const next = new Set(settings.types.off);
+        if (sw.checked) next.delete(key); else next.add(key);
+        try { settings = (await api('notifPrefs', { off: [...next] }, { auth: false })).settings; renderTypes(); }
+        catch (e) { sw.checked = !sw.checked; sw.disabled = false; toast(errorText(e), 'error'); }
+      });
+      return h('label', { class: 'ntf-row ntf-type' },
+        h('div', { class: 'ntf-main' }, h('b', null, t('ntf.type.' + key)), h('span', { class: 'ntf-status' }, t('ntf.typeHint.' + key))),
+        h('div', { class: 'ntf-act' }, sw));
+    }));
   }
 
   async function pollTelegram() {
@@ -170,17 +194,49 @@ function notifySection() {
   api('notifSettings', {}, { auth: false })
     .then((d) => { settings = d.settings; return render(); })
     .catch((e) => rows.replaceChildren(h('div', { class: 'note note-error' }, errorText(e))));
+  return h('div', { class: 'stg-pane' }, box, typesBox);
+}
+
+// --- конфіденційність -----------------------------------------------------------------
+
+function privacySection() {
+  const u = getUser();
+  const box = h('section', { class: 'stg-card stg-notify' },
+    h('div', { class: 'stg-text' }, h('h2', null, t('prv.title')), h('p', null, t('prv.sub'))));
+  if (!u) {
+    box.append(h('div', { class: 'ntf-guest' }, h('p', null, t('prv.guest')),
+      h('a', { class: 'btn btn-primary btn-sm', href: 'login.html?next=' + encodeURIComponent('settings.html#privacy') }, t('acc.login'))));
+    return box;
+  }
+  const sw = h('input', { type: 'checkbox', class: 'ntf-switch', role: 'switch', checked: !!u.hideOrders, 'aria-label': t('prv.hide') });
+  const status = h('span', { class: 'ntf-status' }, t(u.hideOrders ? 'prv.hideOn' : 'prv.hideOff'));
+  sw.addEventListener('change', async () => {
+    sw.disabled = true;
+    try {
+      const d = await api('userPrivacy', { hideOrders: sw.checked }, { auth: false });
+      setUser(d.user);
+      status.textContent = t(d.user.hideOrders ? 'prv.hideOn' : 'prv.hideOff');
+      toast(t(d.user.hideOrders ? 'prv.savedOn' : 'prv.savedOff'), 'success');
+    } catch (e) { sw.checked = !sw.checked; toast(errorText(e), 'error'); }
+    finally { sw.disabled = false; }
+  });
+  box.append(h('div', { class: 'ntf-rows' }, h('label', { class: 'ntf-row ntf-type' },
+    h('span', { class: 'ntf-ico' }, icon('lock', 20)),
+    h('div', { class: 'ntf-main' }, h('b', null, t('prv.hide')), status),
+    h('div', { class: 'ntf-act' }, sw))));
   return box;
 }
 
-// --- сторінка -----------------------------------------------------------------------
+// --- сторінка з вкладками ----------------------------------------------------------------
 
-function renderPage() {
-  $('#app').replaceChildren(h('div', { class: 'container stg-wrap' },
-    h('header', { class: 'page-head' },
-      h('h1', { class: 'page-title' }, t('stg.title')),
-      h('p', { class: 'page-sub' }, t('stg.sub'))),
-    notifySection(),
+const TABS = [
+  { id: 'notify', key: 'stg.tabNotify', ico: 'bell' },
+  { id: 'privacy', key: 'stg.tabPrivacy', ico: 'lock' },
+  { id: 'system', key: 'stg.tabSystem', ico: 'gear' }
+];
+
+function systemSection() {
+  return h('div', { class: 'stg-pane' },
     section(t('stg.theme'), t('stg.themeHint'), choice(t('stg.theme'),
       [['system', t('stg.themeSystem'), 'auto'], ['light', t('stg.themeLight'), 'sun'], ['dark', t('stg.themeDark'), 'moon']],
       getMode(), (m) => setMode(m))),
@@ -188,10 +244,31 @@ function renderPage() {
       [['uk', 'Українська'], ['en', 'English']],
       getLang(), (l) => { if (l !== getLang()) setLang(l); })),
     h('div', { class: 'acc-box acc-soon stg-soon' }, icon('gear', 22),
-      h('div', null, h('b', null, t('stg.soonTitle')), h('p', null, t('stg.soonText'))))));
-  if (location.hash === '#notify') requestAnimationFrame(() => document.getElementById('notify').scrollIntoView({ block: 'start' }));
+      h('div', null, h('b', null, t('stg.soonTitle')), h('p', null, t('stg.soonText')))));
+}
+
+function currentTab() {
+  const id = location.hash.slice(1);
+  if (TABS.some((x) => x.id === id)) return id;
+  return getUser() ? 'notify' : 'system';      // гостям насамперед потрібні тема й мова
+}
+
+function renderPage() {
+  const active = currentTab();
+  const tabs = h('div', { class: 'stg-tabs', role: 'tablist' }, TABS.map((x) =>
+    h('a', { class: 'stg-tab' + (x.id === active ? ' is-active' : ''), href: '#' + x.id, role: 'tab', 'aria-selected': x.id === active ? 'true' : 'false', id: 'tab-' + x.id },
+      icon(x.ico, 17), h('span', null, t(x.key)))));
+  const pane = active === 'notify' ? notifySection() : active === 'privacy' ? privacySection() : systemSection();
+  pane.setAttribute('role', 'tabpanel');
+  pane.setAttribute('aria-labelledby', 'tab-' + active);
+  $('#app').replaceChildren(h('div', { class: 'container stg-wrap' },
+    h('header', { class: 'page-head' },
+      h('h1', { class: 'page-title' }, t('stg.title')),
+      h('p', { class: 'page-sub' }, t('stg.sub'))),
+    tabs, pane));
 }
 
 renderPage();
+window.addEventListener('hashchange', renderPage);
 let who = getUser() && getUser().id;
 onSessionChange(() => { const now = getUser() && getUser().id; if (now !== who) { who = now; renderPage(); } });

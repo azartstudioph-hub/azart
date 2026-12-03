@@ -1,7 +1,9 @@
 /**
  * Notify.gs — сповіщення батькам.
  *
- *  • «Скринька» на сайті: аркуш Notifications (рядок на кожного отримувача, прочитане/непрочитане).
+ *  • «Сповіщення» на сайті: аркуш Notifications (рядок на кожного отримувача, прочитане/непрочитане).
+ *  • Власні повідомлення адміністратора: усім, садочку, групі або одній людині (аркуш Broadcasts).
+ *  • Фільтри типів: адміністратор вимикає автоматичні типи для всіх, батьки — для себе.
  *  • Дублювання: Telegram-бот, push від браузера (Web Push), email.
  *  • Події: новий бланк садочка; нагадування за 3 дні й в останній день прийому замовлень
  *    (щоденний тригер dailyNotifications, ставить setup()); тип 'photos' — під майбутнє
@@ -20,6 +22,35 @@ var NOTIFY = {
   TG_CODE_TTL_SEC: 30 * 60,
   PUSH_HOSTS: /^https:\/\/([a-z0-9-]+\.)*(fcm\.googleapis\.com|push\.services\.mozilla\.com|push\.apple\.com|notify\.windows\.com|push\.api\.chromium\.org)\//i
 };
+
+// ---------------------------------------------------------------
+// Типи сповіщень і фільтри
+// ---------------------------------------------------------------
+
+// pref — ключ фільтра: blank — новий бланк, dl3 — за 3 дні до кінця прийому, dl0 — останній день,
+// photos — посилання на електронні фото (майбутнє), manual — повідомлення від студії.
+var NOTIFY_TYPES = ['blank', 'dl3', 'dl0', 'photos', 'manual'];
+var NOTIFY_AUTO = ['blank', 'dl3', 'dl0', 'photos'];   // ці адміністратор може вимкнути для всіх
+
+function splitList_(s) {
+  return String(s || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+}
+
+/** Що вимкнув адміністратор: { auto: усі автоматичні увімкнено?, off: [вимкнені типи] }. */
+function notifyGlobal_() {
+  var st = getSettings_();
+  return { auto: st.notifyAuto !== 'off', off: splitList_(st.notifyOff).filter(function (t) { return NOTIFY_AUTO.indexOf(t) >= 0; }) };
+}
+
+function notifyTypeOn_(pref) {
+  if (!pref || NOTIFY_AUTO.indexOf(pref) < 0) return true;      // власні повідомлення й перевірка — завжди
+  var g = notifyGlobal_();
+  return g.auto && g.off.indexOf(pref) < 0;
+}
+
+function userWants_(u, pref) {
+  return !pref || splitList_(u.notifyOff).indexOf(pref) < 0;
+}
 
 // ---------------------------------------------------------------
 // Адреса сайту (для кнопок у Telegram і посилань у листах)
@@ -43,7 +74,7 @@ function absLink_(link) {
 }
 
 // ---------------------------------------------------------------
-// Скринька: читання та позначки
+// Сповіщення на сайті: читання та позначки
 // ---------------------------------------------------------------
 
 function notifCacheKey_(userId) {
@@ -76,7 +107,8 @@ function apiNotifList_(req) {
   var me = requireUser_(req);
   var box = inboxOf_(me.id);
   if (req.unreadOnly) return { unread: box.unread, items: box.items.filter(function (n) { return !n.read; }).slice(0, 5) };
-  return box;
+  // tg — чи підключено Telegram (сайт не пропонує «увімкнути сповіщення», якщо вже є)
+  return { unread: box.unread, items: box.items, tg: !!me.tgChatId, tgAvail: !!prop_(PROPS.TELEGRAM_BOT_TOKEN) };
 }
 
 /** Позначити прочитаними: { ids: [...] } або { all: true }. */
@@ -126,13 +158,16 @@ function updateColumn_(name, column, fn) {
 // ---------------------------------------------------------------
 
 /**
- * Записує сповіщення в «Скриньку» кожному з users і надсилає по каналах.
+ * Записує сповіщення на сайт кожному з users і надсилає по каналах.
  * n: { type, title, body, link, key } — key (необов'язково) не дає надіслати те саме двічі.
  * Повертає кількість нових сповіщень.
  */
 function notifyUsers_(users, n, opts) {
   opts = opts || {};
-  users = (users || []).filter(function (u) { return u && u.id && u.status !== 'blocked'; });
+  if (n.pref && !notifyTypeOn_(n.pref)) return 0;                 // тип вимкнув адміністратор
+  users = (users || []).filter(function (u) {
+    return u && u.id && u.status !== 'blocked' && (opts.force || userWants_(u, n.pref));
+  });
   if (!users.length) return 0;
   var rows = withLock_(function () {
     var seen = {};
@@ -165,7 +200,7 @@ function notifyNewAlbum_(album) {
   var body = 'Відкрито прийом замовлень для ' + kgLabel_(album.kindergarten) + '.';
   if (album.deadline) body += ' Замовлення приймаються до ' + dateUk_(album.deadline) + '.';
   return notifyUsers_(users, {
-    type: 'blank', title: 'Новий бланк: ' + album.title, body: body,
+    type: 'blank', pref: 'blank', title: 'Новий бланк: ' + album.title, body: body,
     link: 'orders.html', key: 'new:' + album.id
   });
 }
@@ -198,6 +233,7 @@ function daysBetween_(fromYmd, toYmd) {
 /** Нагадування про кінець прийому: за 3 дні (або менше, якщо бланк відкрили пізніше) і в останній день. */
 function deadlineReminders_() {
   var today = todayKyiv_();
+  if (!notifyTypeOn_('dl3') && !notifyTypeOn_('dl0')) return 0;
   var albums = readAll_(SHEETS.ALBUMS).map(albumFromRow_);
   var users = null, orders = null, sent = 0;
   albums.forEach(function (a) {
@@ -223,6 +259,7 @@ function deadlineReminders_() {
       ? { title: 'Сьогодні останній день прийому замовлень', body: '«' + a.title + '» — встигніть оформити замовлення сьогодні.', key: 'dl0:' + a.id }
       : { title: 'Скоро кінець прийому замовлень', body: '«' + a.title + '» — замовлення приймаються до ' + dateUk_(a.deadline) + '. ' + (days === 1 ? 'Лишився ' : 'Лишилось ') + daysWord_(days) + '.', key: 'dl3:' + a.id };
     n.type = 'deadline';
+    n.pref = days === 0 ? 'dl0' : 'dl3';
     n.link = 'orders.html';
     sent += notifyUsers_(to, n, { deliver: false });
   });
@@ -343,7 +380,9 @@ function notifySettingsOf_(u) {
   return {
     telegram: { available: !!prop_(PROPS.TELEGRAM_BOT_TOKEN), linked: !!u.tgChatId, name: u.tgName || '' },
     push: { devices: subs },
-    email: { address: u.email || '', on: !!u.email && u.emailNotify !== 'off' }
+    email: { address: u.email || '', on: !!u.email && u.emailNotify !== 'off' },
+    // типи, які можна вимкнути (без вимкнених адміністратором), і вимкнені цією людиною
+    types: { available: NOTIFY_TYPES.filter(notifyTypeOn_), off: splitList_(u.notifyOff) }
   };
 }
 
@@ -358,13 +397,14 @@ function apiNotifPrefs_(req) {
   var u = withLock_(function () {
     var x = findUser_('id', me.id);
     if (typeof req.email === 'boolean') x.emailNotify = req.email ? '' : 'off';
+    if (Array.isArray(req.off)) x.notifyOff = req.off.map(String).filter(function (t) { return NOTIFY_TYPES.indexOf(t) >= 0; }).join(',');
     saveUser_(x);
     return x;
   });
   return { settings: notifySettingsOf_(u) };
 }
 
-/** Перевірочне сповіщення собі — у «Скриньку» й по всіх підключених каналах. */
+/** Перевірочне сповіщення собі — на сайт і по всіх підключених каналах. */
 function apiNotifTest_(req) {
   var me = requireUser_(req);
   if (!rateLimit_('ntest:' + me.id, 5, 3600)) fail_('TOO_MANY', 'Забагато перевірок. Спробуйте за годину.');
@@ -529,7 +569,7 @@ function tgSendMany_(list) {
 
 // ---------------------------------------------------------------
 // Push від браузера (Web Push без вмісту + VAPID)
-// Сервер лише «будить» браузер; service worker сайту сам читає нові сповіщення зі «Скриньки».
+// Сервер лише «будить» браузер; service worker сайту сам читає нові сповіщення з сервера.
 // ---------------------------------------------------------------
 
 function apiPushKey_() {
@@ -716,4 +756,121 @@ function vapidJwt_(aud, keys) {
   var jwt = input + '.' + b64url_(ecdsaSign_(Utilities.newBlob(input).getBytes(), keys.priv));
   cache.put(ck, jwt, 11 * 3600);
   return jwt;
+}
+
+// ---------------------------------------------------------------
+// Адміністратор: власні повідомлення, історія, типи
+// ---------------------------------------------------------------
+
+/** Кому: { kind: 'all' | 'kg' | 'group' | 'user', kindergarten, group, userId }. */
+function cleanAudience_(input) {
+  var a = input || {};
+  var kind = String(a.kind || '');
+  if (['all', 'kg', 'group', 'user'].indexOf(kind) < 0) fail_('BAD_REQUEST', 'Оберіть, кому надіслати');
+  var out = { kind: kind };
+  if (kind === 'kg' || kind === 'group') {
+    out.kindergarten = str_(a.kindergarten, 60).trim();
+    if (!out.kindergarten) fail_('BAD_REQUEST', 'Оберіть садочок');
+  }
+  if (kind === 'group') {
+    out.group = /^\d{1,2}$/.test(String(a.group || '').trim()) ? String(Number(a.group)) : '';
+    if (!out.group || out.group === '0') fail_('BAD_REQUEST', 'Оберіть групу');
+  }
+  if (kind === 'user') {
+    out.userId = str_(a.userId, 60).trim();
+    var u = out.userId ? userById_(out.userId) : null;
+    if (!u) fail_('BAD_REQUEST', 'Оберіть людину');
+    out.name = u.name;
+  }
+  return out;
+}
+
+function audienceUsers_(a) {
+  return allUsers_().filter(function (u) {
+    if (u.status === 'blocked') return false;
+    if (a.kind === 'all') return true;
+    if (a.kind === 'kg') return u.kindergarten === a.kindergarten;
+    if (a.kind === 'group') return u.kindergarten === a.kindergarten && String(u.groupName) === a.group;
+    return u.id === a.userId;
+  });
+}
+
+/** Посилання: сторінка сайту (orders.html, prices.html?…) або https://… */
+function cleanLink_(v) {
+  var s = String(v || '').trim().replace(/ /g, '%20');
+  if (!s) return '';
+  if (s.length > 300 || !(/^[a-z0-9-]+\.html([?#][^\s<>"']*)?$/i.test(s) || /^https:\/\/[^\s<>"']+$/i.test(s))) {
+    fail_('BAD_REQUEST', 'Посилання має бути сторінкою сайту або адресою https://');
+  }
+  return s;
+}
+
+function apiAdminNotify_(req) {
+  var a = cleanAudience_(req.audience);
+  var personal = a.kind === 'user';
+  var all = audienceUsers_(a);
+  var to = personal ? all : all.filter(function (u) { return userWants_(u, 'manual'); });
+  if (req.dryRun) return { count: to.length, muted: all.length - to.length };
+  var title = str_(req.title, 120).replace(/\s+/g, ' ').trim();
+  if (!title) fail_('BAD_REQUEST', 'Вкажіть заголовок');
+  var body = str_(req.body, 1000).replace(/\r/g, '').trim();
+  var link = cleanLink_(req.link);
+  if (!to.length) fail_('NO_RECIPIENTS', 'Немає кому надіслати: тут ще ніхто не зареєструвався або всі вимкнули повідомлення від студії.');
+  if (!rateLimit_('adminNotify', 30, 3600)) fail_('TOO_MANY', 'Забагато розсилок за годину. Спробуйте пізніше.');
+  var id = newId_();
+  withLock_(function () {
+    appendRows_(SHEETS.BROADCASTS, [{ id: id, title: title, body: body, link: link, audience: a, createdAt: iso_(), total: to.length }]);
+  });
+  var sent = notifyUsers_(to, { type: 'manual', pref: personal ? '' : 'manual', title: title, body: body, link: link, key: 'man:' + id }, { force: personal });
+  return { id: id, sent: sent };
+}
+
+function apiAdminNotifyHistory_() {
+  var stats = {};
+  readAll_(SHEETS.NOTIFS).forEach(function (n) {
+    if (!n.key || n.key.indexOf('man:') !== 0) return;
+    var s = stats[n.key] || (stats[n.key] = { left: 0, read: 0 });
+    s.left++;
+    if (n.readAt) s.read++;
+  });
+  var items = sortByCreatedDesc_(readAll_(SHEETS.BROADCASTS)).slice(0, 50).map(function (b) {
+    var s = stats['man:' + b.id] || { left: 0, read: 0 };
+    return { id: b.id, title: b.title, body: b.body, link: b.link, audience: b.audience || {}, createdAt: b.createdAt, total: b.total, read: s.read, left: s.left };
+  });
+  return { items: items };
+}
+
+/** Прибрати повідомлення з «Сповіщень» усіх отримувачів (у Telegram і листах воно лишиться). */
+function apiAdminNotifyDelete_(req) {
+  var id = String(req.id || '');
+  if (!id) fail_('BAD_REQUEST', 'Не вказано повідомлення');
+  var removed = withLock_(function () {
+    var n = deleteWhere_(SHEETS.NOTIFS, function (x) { return x.key === 'man:' + id; });
+    deleteWhere_(SHEETS.BROADCASTS, function (x) { return x.id === id; });
+    return n;
+  });
+  CacheService.getScriptCache().put('ntfv', Utilities.getUuid().slice(0, 8), 21600);
+  return { removed: removed };
+}
+
+function notifyConfigOut_() {
+  var g = notifyGlobal_();
+  return {
+    auto: g.auto, off: g.off,
+    telegram: !!prop_(PROPS.TELEGRAM_BOT_TOKEN),
+    users: allUsers_().filter(function (u) { return u.status !== 'blocked'; }).length
+  };
+}
+
+function apiAdminNotifyConfig_() {
+  return { config: notifyConfigOut_() };
+}
+
+/** { auto: true|false, off: ['dl3', …] } — що з автоматичних сповіщень надсилати. */
+function apiAdminSetNotifyConfig_(req) {
+  withLock_(function () {
+    if (typeof req.auto === 'boolean') putSetting_('notifyAuto', req.auto ? 'on' : 'off');
+    if (Array.isArray(req.off)) putSetting_('notifyOff', req.off.map(String).filter(function (t) { return NOTIFY_AUTO.indexOf(t) >= 0; }).join(','));
+  });
+  return { config: notifyConfigOut_() };
 }

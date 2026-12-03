@@ -1,6 +1,7 @@
 // Вхід і реєстрація батьків: телефон або пошта + пароль, або «Увійти через Google».
 // Вхід зберігається в браузері надовго й подовжується сам — заходити вдруге не потрібно.
 import { mountLayout } from '../layout.js';
+import { askPermissionNow, autoEnablePush } from '../push.js';
 import { t } from '../i18n.js';
 import { h, icon, params, $ } from '../util.js';
 import { CONFIG } from '../config.js';
@@ -95,8 +96,10 @@ function showRegister() {
     const pass = fPass.input.value;
     if (pass.length < 8) { fPass.setError(t('acc.errPass')); if (profile) fPass.input.focus(); }
     if (!profile || pass.length < 8) return;
+    // сповіщення в браузері вмикаються самі після реєстрації: дозвіл питаємо зараз, поки триває натискання
+    const permission = askPermissionNow();
     busy(submit, true);
-    try { const d = await register(profile, pass); done(d.user); }
+    try { const d = await register(profile, pass); await autoEnablePush(permission); done(d.user); }
     catch (err) {
       busy(submit, false);
       if (err instanceof ApiError && pf.serverError(err.code, accountError(err))) return;
@@ -120,8 +123,9 @@ function showComplete(user) {
     e.preventDefault();
     msg.hidden = true;
     const profile = pf.read(); if (!profile) return;
+    const permission = askPermissionNow();
     busy(submit, true);
-    try { await updateProfile(profile); location.href = nextUrl(); }
+    try { await updateProfile(profile); await autoEnablePush(permission); location.href = nextUrl(); }
     catch (err) {
       busy(submit, false);
       if (err instanceof ApiError && pf.serverError(err.code, accountError(err))) return;

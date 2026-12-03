@@ -1,4 +1,4 @@
-// Service worker AZART: показує push-сповіщення зі «Скриньки».
+// Service worker AZART: показує push-сповіщення (нові сповіщення з сайту).
 // Сервер надсилає порожній push («є нове»), а тут ми самі читаємо нові сповіщення з сервера.
 const DB = 'azart-sw';
 
@@ -60,7 +60,7 @@ async function showFresh() {
   const fresh = items.filter((n) => !shown.includes(n.id)).slice(0, 3);
   if (!fresh.length) {
     // браузер вимагає показати сповіщення на кожен push
-    return self.registration.showNotification('AZART', { body: 'У вашій «Скриньці» нове сповіщення', icon: ICON, badge: BADGE, tag: 'azart-inbox', data: { url: 'index.html#inbox' } });
+    return self.registration.showNotification('AZART', { body: 'Нове сповіщення на сайті', icon: ICON, badge: BADGE, tag: 'azart-inbox', data: { url: 'index.html#inbox' } });
   }
   await idbSet('shown', shown.concat(fresh.map((n) => n.id)).slice(-200)).catch(() => {});
   await Promise.all(fresh.map((n) => self.registration.showNotification(n.title, {

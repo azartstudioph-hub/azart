@@ -270,6 +270,14 @@ function savePrices_(input) {
   return getPrices_();
 }
 
+/** Записати одне налаштування (аркуш Settings). Викликати під withLock_. */
+function putSetting_(key, value) {
+  var row = null;
+  readAll_(SHEETS.SETTINGS).some(function (r) { if (r.key === key) { row = r; return true; } return false; });
+  if (row) { row.value = String(value); writeRow_(SHEETS.SETTINGS, row); }
+  else appendRows_(SHEETS.SETTINGS, [{ key: key, value: String(value) }]);
+}
+
 function getSettings_() {
   var out = {};
   Object.keys(SETTINGS_DEFAULTS).forEach(function (k) { out[k] = SETTINGS_DEFAULTS[k]; });

@@ -100,6 +100,7 @@ function apiSaveAlbum_(req) {
   // новий бланк — сповістити батьків цього садочка (галочка в адмінці)
   if (created && req.notify === true) {
     try { out.notified = notifyNewAlbum_(created); } catch (e) { console.error('Сповіщення про бланк: ' + (e && e.message)); out.notified = 0; }
+    if (!notifyTypeOn_('blank')) out.notifyDisabled = true;      // вимкнено в «Сповіщення → Типи»
   }
   return out;
 }

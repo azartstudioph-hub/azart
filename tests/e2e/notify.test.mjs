@@ -102,17 +102,21 @@ test('натискання на сповіщення веде за посила�
 
 test('налаштування: гостю — вхід; email вмикається й вимикається; перевірочне сповіщення', async () => {
   const guest = await newPage(browser);
-  await guest.goto(`${app.url}/settings.html`);
-  await guest.waitForSelector('#notify .ntf-guest a[href*="login.html"]');
+  await guest.goto(`${app.url}/settings.html#notify`);
+  await guest.waitForSelector('.ntf-guest a[href*="login.html"]');
   await guest.context().close();
 
   const s = member({ email: 'notify.e2e@example.com' });
   const page = await asMember(s);
   await page.goto(`${app.url}/settings.html#notify`);
-  await page.waitForSelector('.ntf-switch');
-  assert.equal(await page.locator('.ntf-switch').isChecked(), true);
-  await page.click('.ntf-switch');
-  await page.waitForFunction(() => !document.querySelector('.ntf-switch').disabled && !document.querySelector('.ntf-switch').checked);
+  const emailSw = page.locator('.ntf-row', { hasText: 'notify.e2e@example.com' }).locator('.ntf-switch');
+  await emailSw.waitFor();
+  assert.equal(await emailSw.isChecked(), true);
+  await emailSw.click();
+  await page.waitForFunction(() => {
+    const sw = [...document.querySelectorAll('.ntf-row')].find((r) => r.textContent.includes('notify.e2e@example.com')).querySelector('.ntf-switch');
+    return !sw.disabled && !sw.checked;
+  });
   assert.equal(app.gas.post({ action: 'notifSettings', utoken: s.token }).data.settings.email.on, false);
   await page.click('.ntf-test');
   await page.waitForSelector('.inbox-overlay.is-open .inbox-item');

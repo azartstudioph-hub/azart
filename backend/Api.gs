@@ -95,6 +95,7 @@ function routes_() { return {
   pushKey:          { fn: apiPushKey_ },
   pushSubscribe:    { fn: apiPushSubscribe_ },
   pushUnsubscribe:  { fn: apiPushUnsubscribe_ },
+  userPrivacy:      { fn: apiUserPrivacy_ },
   // адміністратор
   adminOverview:    { fn: apiAdminOverview_, admin: true },
   saveAlbum:        { fn: apiSaveAlbum_, admin: true },
@@ -103,6 +104,11 @@ function routes_() { return {
   setOrderStatus:   { fn: apiSetOrderStatus_, admin: true },
   deleteOrder:      { fn: apiDeleteOrder_, admin: true },
   listOrdersFull:   { fn: apiListOrdersFull_, admin: true },
+  adminNotify:          { fn: apiAdminNotify_, admin: true },
+  adminNotifyHistory:   { fn: apiAdminNotifyHistory_, admin: true },
+  adminNotifyDelete:    { fn: apiAdminNotifyDelete_, admin: true },
+  adminNotifyConfig:    { fn: apiAdminNotifyConfig_, admin: true },
+  adminSetNotifyConfig: { fn: apiAdminSetNotifyConfig_, admin: true },
   uploadGroupPhoto: { fn: apiUploadGroupPhoto_, admin: true },
   exportData:       { fn: apiExportData_, admin: true },
   importData:       { fn: apiImportData_, admin: true },
@@ -419,8 +425,10 @@ function apiGetAlbum_(req) {
 function apiGroupOrderCounts_(req) {
   var albumId = String(req.albumId || '');
   var counts = {};
+  var hidden = isAdmin_(req.token) ? null : hiddenOrders_();
   readAll_(SHEETS.ORDERS).forEach(function (o) {
     if (o.albumId !== albumId) return;
+    if (hidden && hidden(o)) return;
     counts[o.groupFolderId] = (counts[o.groupFolderId] || 0) + 1;
   });
   return { counts: counts };
@@ -436,19 +444,48 @@ function apiListGroupPhotos_(req) {
   return { photos: photos };
 }
 
+/**
+ * Замовлення батьків, які в налаштуваннях обрали «Приховати мої замовлення»:
+ * повертає fn(order) → true, якщо його не можна показувати іншим. Визначається за акаунтом і за телефоном.
+ */
+function hiddenOrders_() {
+  var byId = {}, byPhone = {}, any = false;
+  allUsers_().forEach(function (u) {
+    if (u.hideOrders !== true) return;
+    any = true;
+    byId[u.id] = true;
+    if (u.phone) byPhone[u.phone] = true;
+  });
+  if (!any) return function () { return false; };
+  return function (o) { return (o.userId && byId[o.userId] === true) || byPhone[normPhone_(o.phone)] === true; };
+}
+
+/** Чи це замовлення зроблено з акаунта того, хто зараз увійшов. Лише за акаунтом: телефон при реєстрації не перевіряється. */
+function isMyOrder_(o, me) {
+  return !!me && !!o.userId && o.userId === me.id;
+}
+
 function apiListOrders_(req) {
   var albumId = String(req.albumId || '');
   var groupId = req.groupFolderId === undefined || req.groupFolderId === null ? null : String(req.groupFolderId);
   var mode = getSettings_().publicNameMode;
   var admin = isAdmin_(req.token);
+  var hidden = admin ? null : hiddenOrders_();
+  var me = !admin && req.utoken ? currentUser_(req) : null;
   var list = readAll_(SHEETS.ORDERS).filter(function (o) {
     return o.albumId === albumId && (groupId === null || o.groupFolderId === groupId);
   });
-  list = sortByCreatedDesc_(list).map(function (o) {
-    var s = orderSummary_(o, admin ? 'full' : mode);
-    return admin ? withPaid_(s, o) : s;
+  var out = [];
+  sortByCreatedDesc_(list).forEach(function (o) {
+    var hide = hidden && hidden(o);
+    var mine = isMyOrder_(o, me);
+    if (hide && !mine) return;                       // приховане — бачать лише власник і адміністратор
+    var s = orderSummary_(o, admin || mine ? 'full' : mode);
+    if (admin) withPaid_(s, o);
+    if (mine) { s.mine = true; s.hidden = !!hide; }
+    out.push(s);
   });
-  return { orders: list, admin: admin };
+  return { orders: out, admin: admin };
 }
 
 function apiGetOrder_(req) {
@@ -460,7 +497,10 @@ function apiGetOrder_(req) {
 
   var admin = isAdmin_(req.token);
   var owner = !!req.key && safeEqual_(String(req.key), order.secret);
-  var full = admin || owner;
+  var me = req.utoken ? currentUser_(req) : null;
+  var mine = isMyOrder_(order, me);
+  var full = admin || owner || mine;
+  if (!full && hiddenOrders_()(order)) fail_('NOT_FOUND', 'Замовлення не знайдено');
 
   var items = readAll_(SHEETS.ITEMS)
     .filter(function (i) { return i.orderId === id; })
