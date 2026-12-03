@@ -10,7 +10,7 @@ import { LEGAL_PAGES, LEGAL_ORDER, LEGAL_FILES } from '../legal-texts.js';
 const page = document.body.dataset.legal || 'oferta';
 const def = LEGAL_PAGES[page] || LEGAL_PAGES.oferta;
 mountLayout({ active: null });
-document.title = def.title + ' — AZART';
+document.title = def.title + ' — ' + (page === 'contacts' ? t('seo.suffix') : 'AZART');
 
 const app = $('#app');
 const body = h('div', { class: 'legal-body' }, h('div', { class: 'state', role: 'status' }, h('div', { class: 'spin' })));

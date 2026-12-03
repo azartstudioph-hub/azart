@@ -4,7 +4,7 @@ import { t, getLang, applyI18n } from '../i18n.js';
 import { h, icon, fmtTime, fmtDateClock } from '../util.js';
 
 mountLayout({ active: 'home' });
-document.title = 'AZART STUDIO';
+document.title = t('seo.homeTitle');
 
 // іконки, які вставляються з JS
 document.getElementById('cta-arrow').replaceWith(icon('arrowRight', 20));
