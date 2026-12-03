@@ -1,33 +1,17 @@
 // Спільна шапка та футер сайту. Кожна сторінка викликає mountLayout().
 import { h, icon } from './util.js';
 import { CONFIG } from './config.js';
-import { t, getLang, setLang, applyI18n } from './i18n.js';
-import { initTheme, getMode, cycleMode } from './theme.js';
+import { t, getLang, applyI18n } from './i18n.js';
+import { initTheme } from './theme.js';
 import { getUser, onSessionChange, refreshMe } from './account.js';
 import { isAdminLoggedIn } from './api.js';
-import { inboxButton, startInbox } from './inbox.js';
+import { inboxButton, startInbox, mountNotifyPrompt } from './inbox.js';
 
 const NAV = [
   { id: 'home', href: 'index.html', key: 'nav.home' },
   { id: 'orders', href: 'orders.html', key: 'nav.orders' },
   { id: 'prices', href: 'prices.html', key: 'nav.prices' }
 ];
-
-function themeButton() {
-  const labels = { system: 'theme.system', light: 'theme.light', dark: 'theme.dark' };
-  const icons = { system: 'auto', light: 'sun', dark: 'moon' };
-  const btn = h('button', { class: 'theme-btn', type: 'button' });
-  const paint = () => {
-    const m = getMode();
-    btn.replaceChildren(icon(icons[m], 18));
-    btn.title = t(labels[m]);
-    btn.setAttribute('aria-label', t(labels[m]));
-  };
-  btn.addEventListener('click', () => { cycleMode(); paint(); });
-  window.addEventListener('azart-theme', paint);
-  paint();
-  return btn;
-}
 
 /** «Адмін» — лише для адміністратора, який уже увійшов (клієнти кнопки не бачать). */
 function adminButton() {
@@ -39,15 +23,6 @@ function adminButton() {
 function settingsButton() {
   const here = location.pathname.split('/').pop();
   return h('a', { class: 'theme-btn hdr-settings' + (here === 'settings.html' ? ' is-active' : ''), href: 'settings.html', title: t('nav.settings'), 'aria-label': t('nav.settings') }, icon('gear', 18));
-}
-
-function langToggle() {
-  const cur = getLang();
-  return h('div', { class: 'lang', role: 'group', 'aria-label': 'Language' },
-    ['uk', 'en'].map((l) => h('button', {
-      type: 'button', class: 'lang-btn' + (cur === l ? ' is-active' : ''),
-      'aria-pressed': cur === l ? 'true' : 'false', onclick: () => { if (l !== cur) setLang(l); }
-    }, l.toUpperCase())));
 }
 
 /** Кнопка акаунта: «Увійти» або ім'я з кружечком-ініціалами (веде в кабінет). */
@@ -79,10 +54,10 @@ function initialsOf(name) {
   return ((p[0] || '?')[0] + (p[1] ? p[1][0] : '')).toUpperCase();
 }
 
-/** Адмін + тема + мова + налаштування + акаунт — використовується в усіх варіантах шапки. */
+/** Адмін + налаштування + сповіщення + акаунт (тема й мова — у «Налаштуваннях»). */
 function headerTools(account = true) {
-  return h('div', { class: 'header-tools' }, account ? adminButton() : null, themeButton(), langToggle(),
-    account ? settingsButton() : null, account ? inboxButton() : null, account ? accountButton() : null);
+  return h('div', { class: 'header-tools' }, account ? adminButton() : null,
+    settingsButton(), account ? inboxButton() : null, account ? accountButton() : null);
 }
 
 export function buildHeader(active, { account = true } = {}) {
@@ -138,11 +113,12 @@ export function buildFooter() {
 export function mountLayout({ active = null, header = true, footer = true, account = true } = {}) {
   initTheme();
   refreshMe();                       // раз на кілька годин звіряє профіль і подовжує вхід
-  if (account) startInbox();         // «Скринька»: лічильник, оновлення, позначка переходу зі сповіщення
+  if (account) startInbox();         // «Сповіщення»: лічильник, оновлення, позначка переходу зі сповіщення
   if (header) {
     const host = document.getElementById('site-header');
     const el = buildHeader(active, { account });
     if (host) host.replaceWith(el); else document.body.prepend(el);
+    if (account) mountNotifyPrompt(el);   // смужка «Увімкніть сповіщення», якщо жоден спосіб не підключено
   }
   if (footer) {
     const host = document.getElementById('site-footer');
@@ -165,6 +141,7 @@ export function mountBareLayout({ backHref, backKey, title = '', footer = true }
   const { el, titleEl } = buildBareHeader({ backHref, backKey, title });
   const host = document.getElementById('site-header');
   if (host) host.replaceWith(el); else document.body.prepend(el);
+  mountNotifyPrompt(el);
   if (footer) {
     const fh = document.getElementById('site-footer');
     const fe = buildFooter();

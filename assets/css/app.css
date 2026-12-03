@@ -1441,7 +1441,7 @@ a.theme-btn { text-decoration: none; }
 }
 @media (max-width: 400px) { .stg-opt .ico { display: none; } }
 
-/* --- «Скринька»: дзвіночок і бокова панель ---------------------------------------------*/
+/* --- «Сповіщення»: дзвіночок і бокова панель ---------------------------------------------*/
 .hdr-bell { position: relative; }
 .hdr-bell[hidden] { display: none; }
 .bell-badge {
@@ -1539,3 +1539,76 @@ html.inbox-lock, html.inbox-lock body { overflow: hidden; }
 }
 .stg-notify .stg-text { flex: none; }
 .stg-notify .ntf-rows { margin-top: 4px; }
+
+/* --- Смужка «Увімкніть сповіщення» під шапкою -------------------------------------------*/
+.ntf-prompt { background: var(--blue-50); border-bottom: 1px solid color-mix(in srgb, var(--blue) 18%, transparent); }
+.ntf-prompt-in { display: flex; align-items: center; gap: 12px; padding-top: 10px; padding-bottom: 10px; }
+.ntf-prompt-ico { flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--blue); color: #fff; display: inline-flex; align-items: center; justify-content: center; }
+.ntf-prompt p { flex: 1; min-width: 0; font-size: 14px; line-height: 1.4; color: var(--text); }
+.ntf-prompt .btn { flex: none; }
+.ntf-prompt-x { flex: none; border: 0; background: transparent; color: var(--muted); width: 32px; height: 32px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; }
+.ntf-prompt-x:hover { background: color-mix(in srgb, var(--blue) 10%, transparent); color: var(--text); }
+@media (max-width: 600px) {
+  .ntf-prompt-in { flex-wrap: wrap; gap: 8px 10px; }
+  .ntf-prompt p { flex: 1 1 calc(100% - 84px); font-size: 13.5px; }
+  .ntf-prompt-ico { order: 0; }
+  .ntf-prompt-x { order: 2; }
+  .ntf-prompt .btn { order: 3; margin-left: 42px; }
+}
+
+/* --- Налаштування: вкладки -----------------------------------------------------------------*/
+.stg-tabs { display: flex; gap: 4px; padding: 4px; border-radius: 14px; background: var(--surface-2); margin-bottom: 4px; }
+.stg-tab {
+  flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 12px; border-radius: 10px;
+  color: var(--muted); font-weight: 600; font-size: 14.5px; text-decoration: none; border: 0; background: transparent; white-space: nowrap;
+}
+.stg-tab:hover { color: var(--text); }
+.stg-tab.is-active { background: var(--bg); color: var(--accent); box-shadow: 0 1px 3px rgba(16, 24, 40, .12); }
+.stg-pane { display: flex; flex-direction: column; gap: 16px; }
+.ntf-type { cursor: pointer; }
+.ntf-type.is-off { opacity: .55; }
+@media (max-width: 480px) {
+  .stg-tab { flex-direction: column; gap: 3px; font-size: 12.5px; padding: 8px 4px; }
+}
+
+/* --- Список замовлень: «Видно лише вам» -----------------------------------------------------*/
+.aord-hidden { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; color: var(--muted); background: var(--surface-2); padding: 3px 9px; border-radius: 999px; }
+
+/* --- Адмінка: «Сповіщення» -----------------------------------------------------------------*/
+.anf-wrap { display: flex; flex-direction: column; gap: 16px; }
+.anf-tabs { margin-bottom: 0; }
+.anf-form { display: flex; flex-direction: column; gap: 14px; }
+.anf-seg { width: 100%; }
+.anf-seg .stg-opt { flex: 1; justify-content: center; }
+.anf-who { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+.anf-who:empty { display: none; }
+.anf-who .select { flex: 1 1 200px; }
+.anf-search { flex: 1; display: flex; flex-direction: column; gap: 6px; }
+.anf-results { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.anf-results:empty { display: none; }
+.anf-res { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; border: 0; background: var(--bg); padding: 10px 12px; font-size: 14px; color: var(--text); }
+.anf-res + .anf-res { border-top: 1px solid var(--border); }
+.anf-res:hover { background: var(--surface-2); }
+.anf-res span { font-size: 12.5px; color: var(--muted); }
+.anf-none { padding: 10px 12px; font-size: 13.5px; color: var(--muted); }
+.anf-picked { flex: 1; display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 14px; border-radius: 12px; background: var(--blue-50); }
+.anf-picked .ico { color: var(--accent); }
+.anf-picked span { color: var(--muted); font-size: 13.5px; margin-right: auto; }
+.anf-count { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 13.5px; color: var(--muted); min-height: 20px; }
+.anf-body { resize: vertical; min-height: 96px; font-family: inherit; }
+.anf-link { display: flex; gap: 10px; flex-wrap: wrap; }
+.anf-link .select { flex: 0 1 260px; }
+.anf-link .input { flex: 1 1 220px; }
+.anf-bar { display: flex; align-items: center; gap: 14px; justify-content: space-between; padding-top: 6px; flex-wrap: wrap; }
+.anf-bar p { flex: 1 1 280px; font-size: 13px; color: var(--muted); line-height: 1.45; }
+.anf-sent { display: flex; flex-direction: column; max-height: 60vh; overflow: auto; border: 1px solid var(--border); border-radius: 14px; }
+.anf-item-body { font-size: 13.5px; color: var(--muted); white-space: pre-line; }
+.anf-types .ntf-row:first-child { border-top: 0; }
+.anf-note { font-size: 13.5px; color: var(--muted); line-height: 1.5; margin: 4px 0 8px; }
+.anf-tgnote { margin-top: 8px; }
+.usr-acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.spin-sm { width: 14px; height: 14px; border-width: 2px; }
+@media (max-width: 600px) {
+  .anf-seg .stg-opt { padding: 9px 6px; font-size: 13px; }
+  .anf-bar .btn { width: 100%; }
+}

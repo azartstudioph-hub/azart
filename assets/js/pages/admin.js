@@ -11,6 +11,7 @@ import { openBlankModal } from '../admin/blank-modal.js';
 import { openPricesModal } from '../admin/prices-modal.js';
 import { openSettingsModal } from '../admin/settings-modal.js';
 import { openUsersModal } from '../admin/users-modal.js';
+import { openNotifyModal } from '../admin/notify-modal.js';
 import { photoAppButton } from '../admin/photo-app.js';
 
 mountLayout({ active: null, account: false });
@@ -141,6 +142,8 @@ function dashboard(data) {
   settingsBtn.addEventListener('click', () => openSettingsModal());
   const usersBtn = h('button', { class: 'adm-link', type: 'button' }, icon('user', 16), h('span', null, t('usr.title')));
   usersBtn.addEventListener('click', () => openUsersModal());
+  const notifyBtn = h('button', { class: 'adm-link', type: 'button' }, icon('bell', 16), h('span', null, t('anf.title')));
+  notifyBtn.addEventListener('click', () => openNotifyModal());
   const importLink = h('a', { class: 'adm-link', href: 'import.html' }, icon('upload', 16), h('span', null, t('imp.link')));
   const outBtn = h('button', { class: 'adm-link', type: 'button' }, icon('logout', 16), h('span', null, t('admin.logout')));
   outBtn.addEventListener('click', () => { logout(); location.reload(); });
@@ -151,7 +154,7 @@ function dashboard(data) {
     h('div', { class: 'adm-top' },
       h('div', null, h('h1', { class: 'adm-title' }, t('admin.title')), summary),
       h('div', { class: 'adm-top-actions' }, pricesBtn, createBtn)),
-    h('div', { class: 'adm-sub' }, photoAppButton(), settingsBtn, usersBtn, importLink, outBtn),
+    h('div', { class: 'adm-sub' }, photoAppButton(), settingsBtn, usersBtn, notifyBtn, importLink, outBtn),
     grid, empty);
 }
 

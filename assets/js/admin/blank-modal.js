@@ -136,7 +136,7 @@ export function openBlankModal({ album = null, prices = {} } = {}) {
     });
 
     const deadlineInput = h('input', { class: 'input bm-lg', type: 'date', id: 'bm-deadline', value: album && album.deadline ? album.deadline : '' });
-    // новий бланк — сповістити батьків цього садочка («Скринька», Telegram, push, email)
+    // новий бланк — сповістити батьків цього садочка (на сайті, Telegram, push, email)
     const notifyInput = h('input', { type: 'checkbox', id: 'bm-notify', checked: true });
     const notifyRow = editing ? null : h('label', { class: 'check bm-notify' }, notifyInput, h('span', null, t('blank.notify')));
     const submitErr = h('div', { class: 'field-error bm-err', hidden: true, role: 'alert' });
@@ -393,6 +393,7 @@ export function openBlankModal({ album = null, prices = {} } = {}) {
         };
         const r = await api('saveAlbum', { album: payload, notify: !editing && notifyInput.checked }, { retries: 0 });
         if (r.notified) toast(t('blank.notified', { n: r.notified }), 'success');
+        else if (r.notifyDisabled) toast(t('blank.notifyOff'), 'info', 6000);
         result = r.album;
         m.close('saved');
       } catch (e) {

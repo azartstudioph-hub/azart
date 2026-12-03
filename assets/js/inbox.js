@@ -1,12 +1,15 @@
-// «Скринька»: сповіщення батькам — дзвіночок із лічильником у шапці й бокова панель зі списком.
+// «Сповіщення»: дзвіночок із лічильником у шапці, бокова панель зі списком
+// і смужка під шапкою «Увімкніть сповіщення», якщо жоден спосіб ще не підключено.
 import { t, getLang } from './i18n.js';
 import { h, icon, store } from './util.js';
 import { CONFIG } from './config.js';
 import { api } from './api.js';
 import { getUser, getUserToken, onSessionChange } from './session.js';
+import { pushSupport, pushPermission, currentSubscription, enablePush } from './push.js';
+import { toast } from './modal.js';
 
 const CACHE = 'azart_inbox';
-const state = { items: [], unread: 0, loadedAt: 0, loading: null, error: false };
+const state = { items: [], unread: 0, tg: false, tgAvail: false, loadedAt: 0, loading: null, error: false };
 const listeners = new Set();
 const emit = () => listeners.forEach((fn) => fn(state));
 export const onInbox = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
@@ -15,17 +18,19 @@ export const onInbox = (fn) => { listeners.add(fn); return () => listeners.delet
 (function restore() {
   const u = getUser();
   const c = store.getJson(CACHE);
-  if (u && c && c.userId === u.id) { state.items = c.items || []; state.unread = c.unread || 0; }
+  if (u && c && c.userId === u.id) { state.items = c.items || []; state.unread = c.unread || 0; state.tg = !!c.tg; }
 })();
 
 function save() {
   const u = getUser();
-  if (u) store.setJson(CACHE, { userId: u.id, items: state.items.slice(0, 30), unread: state.unread });
+  if (u) store.setJson(CACHE, { userId: u.id, items: state.items.slice(0, 30), unread: state.unread, tg: state.tg });
 }
 
 function apply(d) {
   state.items = d.items || [];
   state.unread = d.unread || 0;
+  if ('tg' in d) state.tg = !!d.tg;
+  if ('tgAvail' in d) state.tgAvail = !!d.tgAvail;
   state.loadedAt = Date.now();
   state.error = false;
   save();
@@ -204,4 +209,55 @@ export function startInbox() {
       if (reg) import('./push.js').then((m) => m.syncSwConfig());
     }).catch(() => {});
   }
+}
+
+// --- смужка «Увімкніть сповіщення» ---------------------------------------------------
+
+const PROMPT_OFF = 'azart_ntf_prompt_off';
+
+/** Під шапкою: якщо ні push на цьому пристрої, ні Telegram не підключено. Хрестик ховає назавжди (для цього акаунта тут). */
+export async function mountNotifyPrompt(headerEl) {
+  const u = getUser();
+  if (!u || !headerEl || /settings\.html$/.test(location.pathname)) return;
+  const off = store.getJson(PROMPT_OFF) || {};
+  if (off[u.id]) return;
+  await loadInbox();
+  if (state.error || state.tg || !getUserToken()) return;
+  if (await currentSubscription()) return;
+  const support = pushSupport();
+  const canPush = support === 'ok' && pushPermission() !== 'denied';
+  let text, action;
+  if (canPush) {
+    text = t('prompt.text');
+    action = h('button', { class: 'btn btn-primary btn-sm', type: 'button' }, t('prompt.enable'));
+    action.addEventListener('click', async () => {
+      action.disabled = true;
+      try {
+        await enablePush();
+        bar.remove();
+        toast(t('ntf.pushDone'), 'success');
+      } catch (e) {
+        action.disabled = false;
+        const m = e && e.message;
+        if (m === 'DENIED') { location.href = 'settings.html#notify'; return; }
+        toast(m === 'DISMISSED' ? t('ntf.pushDismissed') : t('ntf.pushFail'), 'error', 6000);
+      }
+    });
+  } else if (state.tgAvail || support === 'ios-install') {
+    text = t(support === 'ios-install' ? 'prompt.textIos' : 'prompt.textTg');
+    action = h('a', { class: 'btn btn-primary btn-sm', href: 'settings.html#notify' }, t('prompt.setup'));
+  } else return;
+  const close = h('button', { class: 'ntf-prompt-x', type: 'button', 'aria-label': t('prompt.hide'), title: t('prompt.hide') }, icon('close', 18));
+  close.addEventListener('click', () => {
+    const o = store.getJson(PROMPT_OFF) || {};
+    o[u.id] = Date.now();
+    store.setJson(PROMPT_OFF, o);
+    bar.remove();
+  });
+  const bar = h('div', { class: 'ntf-prompt', role: 'region', 'aria-label': t('inbox.title') },
+    h('div', { class: 'container ntf-prompt-in' },
+      h('span', { class: 'ntf-prompt-ico' }, icon('bell', 18)),
+      h('p', null, text),
+      action, close));
+  if (document.contains(headerEl) && !document.querySelector('.ntf-prompt')) headerEl.after(bar);
 }

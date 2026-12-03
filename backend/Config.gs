@@ -71,7 +71,8 @@ var SHEETS = {
   GROUP_PHOTOS: 'GroupPhotos',
   USERS: 'Users',
   NOTIFS: 'Notifications',
-  PUSH: 'PushSubs'
+  PUSH: 'PushSubs',
+  BROADCASTS: 'Broadcasts'
 };
 
 /**
@@ -112,9 +113,15 @@ SCHEMAS[SHEETS.USERS] = [
   ['createdAt', 's'], ['lastLogin', 's'], ['status', 's'], ['googleId', 's'], ['emailVerified', 'b'], ['sv', 'n'],
   ['passHash', 's'], ['resetHash', 's'], ['resetExp', 'n'], ['resetTries', 'n'],
   // сповіщення: чат Telegram, одноразовий код прив'язки, листи ('off' — вимкнено)
-  ['tgChatId', 's'], ['tgName', 's'], ['tgCode', 's'], ['tgCodeExp', 'n'], ['emailNotify', 's']
+  ['tgChatId', 's'], ['tgName', 's'], ['tgCode', 's'], ['tgCodeExp', 'n'], ['emailNotify', 's'],
+  // вимкнені типи сповіщень (через кому); приховати свої замовлення від інших батьків
+  ['notifyOff', 's'], ['hideOrders', 'b']
 ];
-// «Скринька»: рядок на кожного отримувача. key — щоб не надіслати те саме двічі; sent — доставку по каналах виконано.
+// Власні повідомлення адміністратора (історія розсилок); audience — кому: { kind, kindergarten, group, userId, name }
+SCHEMAS[SHEETS.BROADCASTS] = [
+  ['id', 's'], ['title', 's'], ['body', 's'], ['link', 's'], ['audience', 'j'], ['createdAt', 's'], ['total', 'n']
+];
+// Сповіщення на сайті: рядок на кожного отримувача. key — щоб не надіслати те саме двічі; sent — доставку по каналах виконано.
 SCHEMAS[SHEETS.NOTIFS] = [
   ['id', 's'], ['userId', 's'], ['type', 's'], ['title', 's'], ['body', 's'], ['link', 's'],
   ['key', 's'], ['createdAt', 's'], ['readAt', 's'], ['sent', 's']
@@ -151,7 +158,9 @@ var SETTINGS_DEFAULTS = {
   // оплата карткою через LiqPay: off - вимкнено; test - тестовий режим (гроші не списуються); on - справжні оплати
   cardPayments: 'off',
   // дані для сторінок «Публічна оферта», «Контакти» тощо
-  fopName: '', fopTaxId: '', fopAddress: '', fopEmail: ''
+  fopName: '', fopTaxId: '', fopAddress: '', fopEmail: '',
+  // сповіщення: on/off — усі автоматичні; notifyOff — вимкнені типи через кому (blank, dl3, dl0, photos)
+  notifyAuto: 'on', notifyOff: ''
 };
 
 /** Текстові налаштування: найбільша довжина. */

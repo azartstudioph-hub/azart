@@ -6,6 +6,7 @@ import { openModal, confirmDialog, toast } from '../modal.js';
 import { kindergartenLabel } from '../domain.js';
 import { phoneLabel } from '../account.js';
 import { groupLabel } from '../account-ui.js';
+import { openNotifyModal } from './notify-modal.js';
 
 export function openUsersModal() {
   const search = h('input', { class: 'input', type: 'search', placeholder: t('usr.search'), 'aria-label': t('usr.search'), autofocus: true });
@@ -37,13 +38,15 @@ export function openUsersModal() {
       } catch (e) { toast(errorText(e), 'error'); }
       finally { reset.disabled = false; }
     });
+    const write = h('button', { class: 'btn btn-ghost btn-sm', type: 'button', title: t('anf.writeTitle') }, icon('send', 15), h('span', null, t('anf.write')));
+    write.addEventListener('click', () => openNotifyModal({ user: u }));
     return h('div', { class: 'usr-row' },
       h('div', { class: 'usr-main' },
         h('b', null, u.name || '—', u.google ? h('span', { class: 'usr-g', title: 'Google' }, 'G') : null),
         h('span', null, [phoneLabel(u.phone), u.email].filter(Boolean).join(' · ') || '—'),
         h('span', { class: 'usr-meta' }, [kindergartenLabel(u.kindergarten), groupLabel(u.groupName)].filter(Boolean).join(', ') || t('usr.noKg'),
           ' · ', t('usr.since', { date: fmtDateShort(u.createdAt) }))),
-      reset);
+      h('div', { class: 'usr-acts' }, write, reset));
   }
 
   function showTemp(u, password) {
