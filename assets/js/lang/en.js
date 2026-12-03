@@ -41,7 +41,7 @@ export default {
   "v.Нове": "New",
   "v.В роботі": "In progress",
   "v.Готово": "Done",
-  "home.subtitle": "Azart photo studio in Vinnytsia — easy ordering of kindergarten photos",
+  "home.subtitle": "Azart photo studio in Vinnytsia — easy online photo ordering",
   "home.cta": "Order photos",
   "home.howTitle": "How to view photos and create an order?",
   "home.step1": "Sign in or create an account, open the <b>“Orders”</b> page, press <b>“Place an order”</b> and choose your event.",
@@ -816,7 +816,7 @@ export default {
   "anf.write": "Write",
   "anf.writeTitle": "Send this person a personal message",
   "blank.notifyOff": "New form notifications are off in Notifications → Notification types",
-  "seo.homeTitle": "AZART STUDIO — Azart photo studio in Vinnytsia, kindergarten photos",
+  "seo.homeTitle": "AZART STUDIO — Azart photo studio in Vinnytsia",
   "seo.suffix": "AZART photo studio, Vinnytsia",
 // __END__
 };

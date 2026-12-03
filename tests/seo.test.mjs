@@ -18,6 +18,8 @@ test('публічні сторінки: дозволено індексуват
     const desc = s.match(/<meta name="description" content="([^"]+)">/);
     assert.ok(desc && /Вінниц/.test(desc[1]) && /Азарт/.test(desc[1]), f);
     assert.ok(desc[1].length <= 170, f + ': опис задовгий для пошуку');
+    // студія працює не лише із садочками — у пошуку на цьому не наголошуємо
+    assert.doesNotMatch(s.match(/<title>[^<]*<\/title>/)[0] + desc[1], /садоч/i, f);
     const canonical = s.match(/<link rel="canonical" href="([^"]+)">/);
     assert.equal(canonical && canonical[1], f === 'index.html' ? BASE : BASE + f, f);
   }
@@ -39,6 +41,7 @@ test('головна: дані для Google (назви «Азарт», міс�
   assert.ok(fs.existsSync(new URL('../assets/img/og-image.png', import.meta.url)));
   assert.match(s, /<title>AZART STUDIO — фотостудія Азарт у Вінниці/);
   assert.match(s, /Фотостудія «Азарт» у Вінниці/);
+  assert.doesNotMatch(JSON.stringify(ld), /садоч/i);
 });
 
 test('карта сайту — лише публічні сторінки; файл підтвердження Search Console', () => {
@@ -46,4 +49,11 @@ test('карта сайту — лише публічні сторінки; фа
   const locs = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
   assert.deepEqual(locs.sort(), PUBLIC.map((f) => (f === 'index.html' ? BASE : BASE + f)).sort());
   assert.equal(read('googlee9e704743b9c6114.html'), 'google-site-verification: googlee9e704743b9c6114.html');
+});
+
+test('маніфест сайту є (потрібен для іконки на початковому екрані й сповіщень на iPhone)', () => {
+  const m = JSON.parse(read('manifest.webmanifest'));
+  assert.equal(m.display, 'standalone');
+  for (const i of m.icons) assert.ok(fs.existsSync(new URL('../' + i.src, import.meta.url)), i.src);
+  assert.match(read('index.html'), /<link rel="manifest" href="manifest.webmanifest">/);
 });
