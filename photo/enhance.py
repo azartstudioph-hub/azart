@@ -42,15 +42,21 @@ P = dict(
     white_margin=3.0,    # біла точка трохи правіше від кінця гістограми
     white_gain_min=1.05,   # менше розтягування не варте обробки
     white_floor=150.0,   # не розтягувати більш ніж у 1,7 раза
+    white_k=0.8, white_gain_max=1.7,   # частка розтягування (у логарифмах) і його межа
     black_pct=0.1, black_k=0.62, black_min=6.0, black_cap=12.0,
     # --- обличчя: світлота шкіри L* ---
-    face_lift=68.0, face_lift_to=70.0,  # найсвітліше з головних облич темніше — додаємо експозицію
-    ev_cap=0.5, main_face=0.6,       # не більше +0.5 EV; головні обличчя — не менші за 0.6 від найбільшого
+    face_lift=66.0, face_lift_to=70.0,  # найсвітліше з головних облич темніше — додаємо експозицію
+    ev_cap=0.4, main_face=0.6,       # не більше +0.4 EV; головні обличчя — не менші за 0.6 від найбільшого
+    ev_fw=(0.0, 0.0), ev_small=1.0,  # дрібні обличчя (загальний план): експозиція слабша, до ev_small
+    face_very_dark=45.0, ev_cap_dark=0.85,             # дуже темні обличчя — межа експозиції більша
+    face_dark=80.0, face_dark_to=77.0, ev_min=-0.4,    # надто світлі обличчя — притемнюємо
+    # --- сильне кольорове світло: методи оцінки згодні, а світло далеко від білого ---
+    cl_blue=0.6, cl_warm=1.0, cl_green=0.6, blur_thr=0.15,
     face_hi=81.0,                    # світліші біла точка не робить
     # --- баланс білого: зсуви в одиницях a*, b* ---
     w_target=(0.5, 1.0),             # природний білий: ледь теплий
     w_box=((-2.0, 4.0), (-6.5, 4.0)),  # у цих межах білий виглядає білим
-    s_target=(14.0, 19.0),           # природна шкіра
+    s_target=(12.0, 24.0),           # шкіра, як її робить фотограф (тепла)
     s_box=((8.0, 21.0), (13.0, 25.0)), s_tol=2.5,
     wb_soft=1.5, wb_reg=0.3, wb_dead=2.0, wb_cap=14.0, wb_steps=8, wb_min=2.0, s_w_in=0.15, s_w_out=0.4,
     w_frac0=0.02, w_frac=0.03, donor_w=0.5, inherit_max=0.2, series_dead=0.03,
@@ -75,7 +81,7 @@ P = dict(
 )
 
 # назви автоматичних значень, які можна вимкнути
-AUTO_KEYS = ('white', 'black', 'ev', 'gamma', 'temp', 'tint', 'whites', 'whites_hi', 'guard', 'light', 'redeye')
+AUTO_KEYS = ('white', 'black', 'ev', 'gamma', 'temp', 'tint', 'whites', 'whites_hi', 'guard', 'light', 'redeye', 'learned')
 # без чого фото вважається «не потребує обробки»: сама лише чорна точка — не привід
 MAJOR = ('white', 'ev', 'gamma', 'temp', 'tint', 'whites', 'whites_hi', 'guard', 'light', 'redeye')
 
@@ -554,9 +560,13 @@ def _tone_small(sm, r, pre=None):
 
 def _pre_small(sm, r):
     """Зменшений кадр після балансу білого і вирівнювання світла, до рівнів."""
-    lin = s2l8(sm)*corr_gains(r['temp'], r['tint'])*float(2.0**r.get('ev', 0.0))
+    g = corr_gains(r['temp'], r['tint'])*float(2.0**r.get('ev', 0.0))
     lm = light_map(sm.shape[:2], r.get('light'))
-    if lm is not None: lin = lin*np.exp2(lm)[..., None]
+    if lm is None:
+        # без карти світла це таблиця на кожен канал — у десятки разів швидше
+        lut = np.stack([l2s(_S2L*float(g[c])) for c in range(3)], 1).reshape(1, 256, 3)
+        return cv2.LUT(np.ascontiguousarray(sm), np.ascontiguousarray(lut, np.float32))
+    lin = s2l8(sm)*g*np.exp2(lm)[..., None]
     return l2s(lin)
 
 
@@ -602,8 +612,8 @@ def _wb(img, faces, boxes, sidx, p, person=None):
     da = (ww*Iw[0]+ws_*Is[0])/den; db = (ww*Iw[1]+ws_*Is[1])/den
     # шкіра проти білого одягу: якщо тягнуть у різні боки, по цій осі нічого не робимо
     if ww and ws_:
-        if Iw[0]*Is[0] < 0: da = 0.0
-        if Iw[1]*Is[1] < 0: db = 0.0
+        if Iw[0]*Is[0] < 0: da = 0.0; info['conflict'] = True
+        if Iw[1]*Is[1] < 0: db = 0.0; info['conflict'] = True
     # обличчя не виводимо з природного кольору: зсув зупиняється, щойно шкіра
     # переходить за природну середину з запасом (кремовий одяг — не привід синити обличчя)
     if pts:
@@ -634,8 +644,11 @@ def hist_levels(srgb, p=P, skip=None):
     Yw = Y if skip is None or skip.mean() > 0.6 else Y[~skip]
     q_hi = float(np.percentile(Yw, p['white_pct'])); q_lo = float(np.percentile(Y, p['black_pct']))
     w = min(255.0, q_hi+p['white_margin'])
-    if 255.0/w < p['white_gain_min']: w = 255.0
     w = max(w, p['white_floor'])
+    # фотограф рідко дотягує білу точку до самого кінця гістограми: розтягуємо частково
+    g = (255.0/w)**p['white_k']
+    w = 255.0/min(g, p['white_gain_max'])
+    if 255.0/w < p['white_gain_min']: w = 255.0
     b = min(p['black_k']*q_lo, p['black_cap'])
     if b < p['black_min']: b = 0.0
     return w, b, (q_lo, q_hi)
@@ -685,11 +698,14 @@ def _light(sm, faces, sidx, r, p):
     return dict(x=round(gx, 3), y=round(gy, 3), c=round(c, 3), spread=round(spread, 1))
 
 
-def analyze(rgb8, p=P, off=(), wb=None, taken=None, **_):
+def analyze(rgb8, p=P, off=(), wb=None, taken=None, learn=None, folder=None, self_key=None, **_):
     """Визначає, що потрібно цьому фото. Не залежить від розміру кадру:
     рівні в одиницях 0..255, обличчя — частками кадру.
     wb=(temp, tint) — баланс білого, взятий від інших фото тієї ж зйомки;
-    taken — час зйомки (секунди), щоб розрізняти зйомки в одній папці."""
+    taken — час зйомки (секунди), щоб розрізняти зйомки в одній папці;
+    learn — пам'ять прикладів фотографа (за замовчуванням — збережена на цьому комп'ютері),
+    folder — папка фото: приклади з неї ж важать більше; self_key — приклад із самого
+    цього фото (його ручні поправки) не враховується, інакше поправка подвоїлася б."""
     off = set(off or ())
     sm, faces = detect_faces(rgb8, p['analysis_side'])
     hs, ws = sm.shape[:2]
@@ -700,6 +716,15 @@ def analyze(rgb8, p=P, off=(), wb=None, taken=None, **_):
              shadows=0.0, highlights=0.0, contrast=0.0, sat=0.0)
     sidx = skin_index(sm, faces)
     allidx = _merge_idx(sidx)
+    import learn as LN, perceive as PC
+    if boxes:
+        big = max(f['sbox'][2] for f in faces)
+        main_idx = [idx for f, idx in zip(faces, sidx) if idx is not None and f['sbox'][2] >= p['main_face']*big]
+    else: main_idx = None
+    pr = LN.make_probe(sm, main_idx)
+    r['probe'] = pr
+    r['feat'] = LN.features(LN.measure(pr), r)
+    com = PC.committee(s2l(small_for_mask(sm.astype(np.float32)/255.0, dict(p, mask_side=360))))
 
     # 1) колір — оцінюємо на кадрі після рівнів, тобто таким, яким його побачать.
     #    Повторюємо, доки кадр із поправкою вже не просить нової (залишок менший
@@ -726,6 +751,11 @@ def analyze(rgb8, p=P, off=(), wb=None, taken=None, **_):
         dt += t2; dn += n2; tot = nxt
         if last: break
     if float(np.hypot(*tot)) < p['wb_min']: dt = dn = 0.0; tot[:] = 0    # непомітна різниця
+    # сильне кольорове світло (сцена, гірлянди), у якому методи оцінки згодні між собою:
+    # це задум, а не помилка камери — колір лишаємо як є
+    if PC.colored(com, p):
+        if tot.any(): r['wb_kept'] = 'color_light'
+        dt = dn = 0.0; tot[:] = 0
     if tot.any(): r['wb_shift'] = tuple(round(float(v), 1) for v in tot)
     r['wb_info'] = info
     r['wb_w'] = info.get('ww', 0.0)
@@ -780,14 +810,40 @@ def analyze(rgb8, p=P, off=(), wb=None, taken=None, **_):
                 Lm = brightest(0.0)
                 r['faceL_main'] = round(Lm, 1)
                 if Lm < p['face_lift']:
-                    lo, hi = 0.0, p['ev_cap']
+                    # дуже темні обличчя (контрове світло, недосвіт) — піднімаємо сильніше
+                    cap = p['ev_cap_dark'] if Lm < p['face_very_dark'] else p['ev_cap']
+                    lo, hi = 0.0, cap
                     if brightest(hi) <= p['face_lift_to']: lo = hi
                     else:
                         for _ in range(14):
                             mid = (lo+hi)/2
                             if brightest(mid) < p['face_lift_to']: lo = mid
                             else: hi = mid
+                    # загальний план: обличчя дрібні, кадр тримається не на них — піднімаємо менше
+                    fw = big/float(ws)
+                    a0, a1 = p['ev_fw']
+                    if a1 > a0: lo *= float(np.clip(p['ev_small']+(1-p['ev_small'])*(fw-a0)/(a1-a0), p['ev_small'], 1.0))
                     if lo >= 0.05: r['ev'] = round(lo, 2)
+                elif Lm > p['face_dark']:
+                    lo, hi = p['ev_min'], 0.0
+                    if brightest(lo) >= p['face_dark_to']: hi = lo
+                    else:
+                        for _ in range(14):
+                            mid = (lo+hi)/2
+                            if brightest(mid) > p['face_dark_to']: hi = mid
+                            else: lo = mid
+                    if hi <= -0.05: r['ev'] = round(hi, 2)
+    # 4б) приклади фотографа: на схожих кадрах він хотів іншої світлоти чи кольору — зсуваємо туди
+    model = LN.active() if learn is None else learn      # learn=False — без прикладів
+    if model and 'learned' not in off:
+        skip = (lambda e: e.get('key') == self_key) if self_key else None
+        r2, linfo = LN.guide(r, pr, r['feat'], model, folder, skip=skip)
+        if linfo:
+            for k in ('temp', 'tint'):
+                if k not in off: r[k] = r2[k]
+            for k in ('white', 'black', 'ev'):
+                if k not in off: r[k] = r2[k]
+            r['learned'] = linfo
     if r['ev']: pre = _pre_small(sm, r)
     out = _tone_small(sm, r, pre)
     if allidx is not None: r['skinL_out'] = round(skin_L_of(out, allidx), 1)
@@ -833,7 +889,15 @@ def analyze(rgb8, p=P, off=(), wb=None, taken=None, **_):
     if 'redeye' not in off and faces:
         r['redeye'] = find_redeye(rgb8, sm.shape, faces, p)
 
-    # 8) що змінюється
+    # 8) що за кадр і чи варто глянути самому
+    try:
+        a = PC.assess(sm, faces, r, person)
+        if r.get('wb_kept'): a['review'] = ['color_light']+[w for w in a['review'] if w != 'color_light']
+        r.update(tags=a['tags'], review=a['review'], conf=a['conf'], ill=a['ill'], noise=a['noise'], sharp=a['sharp'])
+    except Exception:
+        r.update(tags=[], review=[], conf=None)
+
+    # 9) що змінюється
     r['changes'] = changes_of(r, p)
     r['needs'] = any(k in MAJOR for k in r['changes'])
     return r
@@ -852,6 +916,7 @@ def changes_of(r, p=P):
     if r.get('guard'): ch.append('guard')
     if r.get('light'): ch.append('light')
     if r.get('redeye'): ch.append('redeye')
+    if r.get('learned'): ch.append('learned')
     return ch
 
 

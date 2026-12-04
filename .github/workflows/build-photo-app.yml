@@ -46,6 +46,11 @@ jobs:
             pyinstaller==5.13.2
           pip list
 
+      - name: Перевірити (тести на Python 3.8)
+        working-directory: photo
+        shell: bash
+        run: python -m unittest discover -s tests -v
+
       - name: Зібрати
         working-directory: photo
         shell: bash
@@ -66,7 +71,10 @@ jobs:
         shell: pwsh
         run: Compress-Archive -Path AZART -DestinationPath ../../AZART-windows.zip -Force
 
+      # у Releases (посилання для завантаження) — лише збірка з main або з мітки версії;
+      # збірка з робочої гілки тільки перевіряється і лежить в артефактах запуску
       - name: Покласти в Releases
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
