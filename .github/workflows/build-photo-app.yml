@@ -71,7 +71,10 @@ jobs:
         shell: pwsh
         run: Compress-Archive -Path AZART -DestinationPath ../../AZART-windows.zip -Force
 
+      # у Releases (посилання для завантаження) — лише збірка з main або з мітки версії;
+      # збірка з робочої гілки тільки перевіряється і лежить в артефактах запуску
       - name: Покласти в Releases
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
