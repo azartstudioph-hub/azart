@@ -45,8 +45,8 @@ P = dict(
     white_k=0.8, white_gain_max=1.7,   # частка розтягування (у логарифмах) і його межа
     black_pct=0.1, black_k=0.62, black_min=6.0, black_cap=12.0,
     # --- обличчя: світлота шкіри L* ---
-    face_lift=65.0, face_lift_to=68.0,  # найсвітліше з головних облич темніше — додаємо експозицію
-    ev_cap=0.5, main_face=0.6,       # не більше +0.5 EV; головні обличчя — не менші за 0.6 від найбільшого
+    face_lift=66.0, face_lift_to=70.0,  # найсвітліше з головних облич темніше — додаємо експозицію
+    ev_cap=0.4, main_face=0.6,       # не більше +0.4 EV; головні обличчя — не менші за 0.6 від найбільшого
     ev_fw=(0.0, 0.0), ev_small=1.0,  # дрібні обличчя (загальний план): експозиція слабша, до ev_small
     face_very_dark=45.0, ev_cap_dark=0.85,             # дуже темні обличчя — межа експозиції більша
     face_dark=80.0, face_dark_to=77.0, ev_min=-0.4,    # надто світлі обличчя — притемнюємо
@@ -698,13 +698,14 @@ def _light(sm, faces, sidx, r, p):
     return dict(x=round(gx, 3), y=round(gy, 3), c=round(c, 3), spread=round(spread, 1))
 
 
-def analyze(rgb8, p=P, off=(), wb=None, taken=None, learn=None, folder=None, **_):
+def analyze(rgb8, p=P, off=(), wb=None, taken=None, learn=None, folder=None, self_key=None, **_):
     """Визначає, що потрібно цьому фото. Не залежить від розміру кадру:
     рівні в одиницях 0..255, обличчя — частками кадру.
     wb=(temp, tint) — баланс білого, взятий від інших фото тієї ж зйомки;
     taken — час зйомки (секунди), щоб розрізняти зйомки в одній папці;
     learn — пам'ять прикладів фотографа (за замовчуванням — збережена на цьому комп'ютері),
-    folder — папка фото: приклади з неї ж важать більше."""
+    folder — папка фото: приклади з неї ж важать більше; self_key — приклад із самого
+    цього фото (його ручні поправки) не враховується, інакше поправка подвоїлася б."""
     off = set(off or ())
     sm, faces = detect_faces(rgb8, p['analysis_side'])
     hs, ws = sm.shape[:2]
@@ -835,7 +836,8 @@ def analyze(rgb8, p=P, off=(), wb=None, taken=None, learn=None, folder=None, **_
     # 4б) приклади фотографа: на схожих кадрах він хотів іншої світлоти чи кольору — зсуваємо туди
     model = LN.active() if learn is None else learn      # learn=False — без прикладів
     if model and 'learned' not in off:
-        r2, linfo = LN.guide(r, pr, r['feat'], model, folder)
+        skip = (lambda e: e.get('key') == self_key) if self_key else None
+        r2, linfo = LN.guide(r, pr, r['feat'], model, folder, skip=skip)
         if linfo:
             for k in ('temp', 'tint'):
                 if k not in off: r[k] = r2[k]

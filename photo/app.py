@@ -16,7 +16,7 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import enhance as E, runner as R, azart_io as IO
+import enhance as E, runner as R, azart_io as IO, learn as LN, perceive as PC
 
 HERE = E.res_dir()
 SETTINGS_FILE = 'azart-settings.json'
@@ -27,14 +27,15 @@ PING_VERSION = 2
 LOCK = threading.Lock()
 WANT = {}          # останній запитаний кадр «після» для кожного вікна
 STATE = dict(src=None, files=[], rel={}, small={}, info={}, wb={}, settings={}, job=None, scan=None,
-             workers=None, gen=0, processed=[], out={}, skip=())
+             workers=None, gen=0, processed=[], out={}, skip=(), ljob=None)
+LOGQ = {}          # фото, чиї ручні поправки треба запам'ятати як приклад (час останньої зміни)
 INFO_KEYS = ('white', 'black', 'gamma', 'temp', 'tint', 'whites', 'guard', 'light',
              'ev', 'shadows', 'highlights', 'contrast', 'sat')
 
 
 # ------------------------------------------------------------------ налаштування
 def blank():
-    return dict(zones=[], adjust={}, rotate=0, off=[], mode='auto', crop=None)
+    return dict(zones=[], adjust={}, rotate=0, off=[], mode='auto', crop=None, freeze=None)
 
 
 def rel_of(f):
@@ -100,7 +101,7 @@ def open_folder(src, skip=None):
                                         rotate=int(s.get('rotate', 0) or 0),
                                         off=[k for k in (s.get('off') or []) if k in E.AUTO_KEYS],
                                         mode=s.get('mode') if s.get('mode') in ('force', 'skip') else 'auto',
-                                        crop=crop_dict(s.get('crop')))
+                                        crop=crop_dict(s.get('crop')), freeze=freeze_dict(s.get('freeze')))
         gen = STATE['gen']
     if files: threading.Thread(target=scan_folder, args=(gen,), daemon=True).start()
     return files
@@ -113,15 +114,31 @@ def workers_n():
 def mapper_for(n):
     """Паралельний map у процесах-помічниках (або звичайний, якщо процес один)."""
     if n <= 1: return map, None
-    ex = ProcessPoolExecutor(max_workers=n, initializer=R.init_worker)
+    # процеси-помічники запускаються «з нуля», як у Windows: копія процесу з потоками
+    # (сервер, черга прикладів) може зависнути на чужому замку
+    import multiprocessing
+    ex = ProcessPoolExecutor(max_workers=n, initializer=R.init_worker, mp_context=multiprocessing.get_context('spawn'))
     return (lambda fn, args: ex.map(fn, args, chunksize=1)), ex
 
 
-def key_of(f):
-    s = st_of(f)
-    wb = STATE['wb'].get(f)
+def freeze_dict(fz):
+    if not isinstance(fz, dict): return None
+    try: return {k: float(fz[k]) for k in R.FREEZE_KEYS if k in fz} or None
+    except (TypeError, ValueError): return None
+
+
+def key_from(s, wb):
+    """Від чого залежить аналіз фото: поворот, вимкнені значення, баланс зйомки, кадрування,
+    а також ручні поправки (з ними приклади не враховуються) і стан пам'яті прикладів."""
+    own = R.own_adjust(s.get('adjust'))
+    fz = s.get('freeze') if own else None
     return (int(s.get('rotate') or 0), tuple(sorted(s.get('off') or ())), None if wb is None else tuple(wb),
-            crop_key(s.get('crop')))
+            crop_key(s.get('crop')), own, None if not fz else tuple(sorted(fz.items())),
+            None if own else LN.stamp())
+
+
+def key_of(f):
+    return key_from(st_of(f), STATE['wb'].get(f))
 
 
 def scan_folder(gen):
@@ -137,8 +154,7 @@ def scan_folder(gen):
             with LOCK:
                 STATE['scan'].update(i=i, n=n, name=rel_of(p))
                 if p not in STATE['info'] or STATE['info'][p].get('key') is None:
-                    STATE['info'][p] = dict(r=r, key=(sets[p]['rotate'], tuple(sorted(sets[p]['off'] or ())), None,
-                                                      crop_key(sets[p].get('crop'))))
+                    STATE['info'][p] = dict(r=r, key=key_from(sets[p], None))
         mp, ex = mapper_for(workers_n())
         try:
             rs, forced = R.scan(files, sets, mp, prog, stop=lambda: not alive())
@@ -148,9 +164,7 @@ def scan_folder(gen):
         with LOCK:
             STATE['wb'] = {f: tuple(v) for f, v in (forced or {}).items()}
             for f, r in rs.items():
-                s = sets[f]
-                STATE['info'][f] = dict(r=r, key=(s['rotate'], tuple(sorted(s['off'] or ())),
-                                                  STATE['wb'].get(f), crop_key(s.get('crop'))))
+                STATE['info'][f] = dict(r=r, key=key_from(sets[f], STATE['wb'].get(f)))
             STATE['scan'].update(done=True, name='')
     except Exception:
         traceback.print_exc()
@@ -184,7 +198,7 @@ def analysis(f):
     inf = STATE['info'].get(f)
     if inf and inf.get('key') == key: return inf['r']
     s = st_of(f)
-    r = E.analyze(small_image(f), off=tuple(s.get('off') or ()), wb=STATE['wb'].get(f), taken=IO.taken_time(f))
+    r = R.analyze_for(small_image(f), f, tuple(s.get('off') or ()), STATE['wb'].get(f), s.get('adjust'), s.get('freeze'))
     r['mark'] = IO.has_mark(f)
     STATE['info'][f] = dict(r=r, key=key)
     return r
@@ -202,7 +216,8 @@ def status_of(f):
     else: st = 'need' if r.get('needs') else 'ok'
     return dict(st=st, will=R.wanted(r, s) if r is not None else (s.get('mode') == 'force' or R.manual(s)),
                 manual=R.manual(s), mode=s.get('mode') or 'auto', rotate=s.get('rotate') or 0,
-                done=f in STATE['processed'])
+                done=f in STATE['processed'], rv=bool(r and r.get('review') and st in ('need', 'ok')),
+                lr=bool(r and r.get('learned')))
 
 
 def jpeg(arr, q=86):
@@ -234,7 +249,8 @@ def batch():
                 out = os.path.join(tmp, os.path.relpath(f, src))      # та сама структура підпапок
                 os.makedirs(os.path.dirname(out), exist_ok=True)
                 todo.append((f, out, r, s.get('zones'), s.get('adjust'),
-                             tuple(s.get('off') or ()), s.get('rotate') or 0, STATE['wb'].get(f), s.get('crop')))
+                             tuple(s.get('off') or ()), s.get('rotate') or 0, STATE['wb'].get(f), s.get('crop'),
+                             s.get('freeze')))
         STATE['job'] = dict(stage='process', done=False, i=0, n=len(todo), name='', errors=[],
                             skipped=len(STATE['files'])-len(todo), workers=workers_n())
         STATE['processed'] = []
@@ -310,6 +326,106 @@ def save_results(folder, replace=False, copy_rest=True):
         STATE['job'].update(done=True, dst=dst, saved=len(names))
     except Exception:
         STATE['job'] = dict(stage='save', done=True, error=traceback.format_exc())
+
+
+# ------------------------------------------------------------------ навчання
+def on_adjust(f):
+    """Ручні поправки змінилися. Якщо фото вже було зсунуте прикладами — запам'ятовуємо цю
+    автообробку як основу поправок (щоб нові приклади її не рухали), і ставимо фото в чергу:
+    за кілька секунд після останньої зміни поправки запам'ятаються як приклад."""
+    s = st_of(f)
+    if R.own_adjust(s.get('adjust')):
+        if not s.get('freeze'):
+            inf = STATE['info'].get(f)
+            r = inf['r'] if inf else None
+            if r and r.get('learned') and 'error' not in r:
+                s['freeze'] = {k: float(r[k]) for k in R.FREEZE_KEYS if r.get(k) is not None}
+    else:
+        s['freeze'] = None
+    LOGQ[f] = time.time()
+
+
+def log_manual(f):
+    """Запам'ятовує ручні поправки фото як приклад (або забуває, якщо поправок більше немає)."""
+    with LOCK:
+        if f not in STATE['settings']: return
+        s = st_of(f)
+        own = R.own_adjust(s.get('adjust'))
+        key = R.learn_key(f)
+        ex = None
+        if own:
+            r = analysis(f)
+            if 'error' in r or r.get('mark'): return
+            final = E.with_adjust(r, s.get('adjust'), s.get('off'))
+            ex = LN.manual_example(r, final, key, os.path.basename(f), os.path.dirname(os.path.abspath(f)))
+    if own and ex:
+        if LN.flag('log'): LN.add([ex])
+    elif not own:
+        LN.remove(lambda e: e.get('key') == key)
+
+
+def log_loop():
+    while True:
+        time.sleep(1.0)
+        now = time.time()
+        for f, t in list(LOGQ.items()):
+            if now-t < 2.5: continue
+            LOGQ.pop(f, None)
+            try: log_manual(f)
+            except Exception: traceback.print_exc()
+
+
+def similar(f, limit=2.0):
+    """Схожі фото: з тієї ж зйомки (без різкої зміни світла між кадрами) і схожі за ознаками кадру."""
+    with LOCK:
+        files = [x for x in STATE['files'] if (STATE['info'].get(x) or {}).get('r')]
+        rs = [STATE['info'][x]['r'] for x in files]
+    rs_ok = [(x, r) for x, r in zip(files, rs) if 'error' not in r and r.get('sig') and r.get('feat')]
+    if f not in [x for x, _ in rs_ok]: return []
+    names = [x for x, _ in rs_ok]
+    seg = next((g for g in E.segments([r['sig'] for _, r in rs_ok]) if names.index(f) in g), [])
+    me = dict(rs_ok)[f]['feat']
+    out = []
+    for i in seg:
+        x, r = rs_ok[i]
+        if x == f: continue
+        d = LN._dist2(me, r['feat'])
+        if d is not None and d <= limit: out.append((d, x))
+    return [x for _, x in sorted(out)]
+
+
+def learn_pairs(orig, ready):
+    """Фонове додавання прикладів з пар «оригінал — готове фото»."""
+    STATE['ljob'] = dict(done=False, i=0, n=0, added=0, skipped=0, errors=[])
+    try:
+        pairs, n_orig, n_ready = R.match_pairs(orig, ready)
+        job = STATE['ljob']; job.update(n=len(pairs), n_orig=n_orig, n_ready=n_ready)
+        mp, ex = mapper_for(min(workers_n(), max(len(pairs), 1)))
+        batch_ = []
+        try:
+            for k, res in enumerate(mp(R.pair_one, [(o, g, os.path.dirname(os.path.abspath(o))) for o, g in pairs])):
+                job['i'] = k+1
+                if isinstance(res, dict): batch_.append(res)
+                elif res is None: job['skipped'] += 1
+                else: job['errors'].append(res)
+                if len(batch_) >= 40: job['added'] += LN.add(batch_); batch_ = []
+        finally:
+            if ex: ex.shutdown()
+        if batch_: job['added'] += LN.add(batch_)
+        job['done'] = True
+    except Exception:
+        STATE['ljob'] = dict(done=True, error=traceback.format_exc(limit=2))
+
+
+def learn_state():
+    d = LN.summary()
+    src = STATE['src']
+    if src:
+        base = os.path.normcase(os.path.abspath(src))
+        d['here'] = sum(1 for e in LN.load_store()['examples']
+                        if os.path.normcase(e.get('folder') or '').startswith(base))
+    d['job'] = STATE['ljob']
+    return d
 
 
 # ------------------------------------------------------------------ Photoshop
@@ -440,11 +556,21 @@ class H(BaseHTTPRequestHandler):
                                 auto={k: base.get(k) for k in E.AUTO_KEYS},
                                 changes=base.get('changes') or [], off=list(s.get('off') or []),
                                 needs=bool(base.get('needs')), status=status_of(f),
-                                series=base.get('wb_src') == 'зйомка', error=base.get('error'))
+                                series=base.get('wb_src') == 'зйомка', error=base.get('error'),
+                                tags=[PC.LABELS.get(t, t) for t in base.get('tags') or []],
+                                review=[PC.REASONS.get(t, t) for t in base.get('review') or []],
+                                conf=base.get('conf'), learned=base.get('learned'), frozen=bool(base.get('frozen')),
+                                kept=base.get('wb_kept'))
                 return self._send(200, body, 'image/jpeg',
                                   {'X-Info': json.dumps(info), 'X-Token': q.get('tok', [''])[0]})
             if u.path == '/api/progress':
                 return self._json(STATE['job'] or dict(done=True, stage='none'))
+            if u.path == '/api/learn':
+                return self._json(learn_state())
+            if u.path == '/api/similar':
+                f = self._file(q)
+                if not f: return self._json(dict(error='немає файлу'), 404)
+                return self._json(dict(files=[rel_of(x) for x in similar(f)]))
             if u.path == '/api/photoshop':
                 return self._json(dict(exe=find_photoshop()))
         except Exception:
@@ -460,8 +586,10 @@ class H(BaseHTTPRequestHandler):
                 if not f: return self._json(dict(error='немає файлу'), 404)
                 with LOCK:
                     s = st_of(f)
+                    was = dict(s.get('adjust') or {})
                     for k in ('zones', 'adjust', 'rotate'):
                         if k in data: s[k] = data[k]
+                    if 'adjust' in data and dict(s.get('adjust') or {}) != was: on_adjust(f)
                     if 'crop' in data: s['crop'] = crop_dict(data['crop'])
                     if 'off' in data: s['off'] = [k for k in data['off'] if k in E.AUTO_KEYS]
                     if data.get('mode') in ('auto', 'force', 'skip'): s['mode'] = data['mode']
@@ -494,6 +622,25 @@ class H(BaseHTTPRequestHandler):
                 used = open_in_photoshop([p for p, _ in picked], exe)
                 if not used: return self._json(dict(error='not_found'))
                 return self._json(dict(ok=True, exe=used, n=len(picked), processed=sum(1 for _, d in picked if d)))
+            if u.path == '/api/learn':
+                if data.get('forget') == 'all':
+                    LN.remove(lambda e: True)
+                elif data.get('forget') == 'folder' and STATE['src']:
+                    base = os.path.normcase(os.path.abspath(STATE['src']))
+                    LN.remove(lambda e: os.path.normcase(e.get('folder') or '').startswith(base))
+                if 'enabled' in data or 'log' in data:
+                    LN.set_flags(enabled=data.get('enabled'), log=data.get('log'))
+                return self._json(learn_state())
+            if u.path == '/api/learn_pairs':
+                if (STATE['ljob'] or {}).get('done') is False:
+                    return self._json(dict(error='Приклади вже додаються'), 409)
+                o = (data.get('orig') or '').strip().strip('"'); g = (data.get('ready') or '').strip().strip('"')
+                for x in (o, g):
+                    if not os.path.isdir(x): return self._json(dict(error='Папку не знайдено: '+x), 400)
+                if os.path.normcase(os.path.abspath(o)) == os.path.normcase(os.path.abspath(g)):
+                    return self._json(dict(error='Оригінали й готові фото мають бути в різних папках'), 400)
+                threading.Thread(target=learn_pairs, args=(o, g), daemon=True).start()
+                return self._json(dict(ok=True))
             if u.path == '/api/process':
                 if (STATE['job'] or {}).get('done') is False:
                     return self._json(dict(error='Обробка вже йде'), 409)
@@ -576,6 +723,7 @@ def main():
         if not from_site: webbrowser.open(url)
         return
 
+    threading.Thread(target=log_loop, daemon=True).start()
     src = '' if from_site else arg
     if not src: src = last_folder() or ('' if from_site else os.getcwd())
     if src and os.path.isdir(src): open_folder(src)

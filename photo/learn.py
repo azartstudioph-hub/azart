@@ -312,22 +312,48 @@ def store_path():
     return os.environ.get('AZART_LEARN_FILE') or os.path.join(os.path.expanduser('~'), '.azart-learn.json')
 
 
+def _blank():
+    return dict(v=VERSION, enabled=True, log=True, examples=[])
+
+
+def _read(path, tries=20):
+    """Вміст сховища; None — файлу ще немає. Якщо файл саме переписує інший процес
+    (у Windows його тоді не відкрити), пробуємо ще раз; зіпсований файл — помилка,
+    щоб випадково не записати поверх нього порожнє сховище."""
+    for k in range(tries):
+        try:
+            with open(path, encoding='utf-8') as fh: d = json.load(fh)
+            if isinstance(d, dict) and isinstance(d.get('examples'), list): return d
+            raise ValueError('не те сховище')
+        except FileNotFoundError:
+            return None
+        except (PermissionError, ValueError):
+            if k == tries-1: raise
+            time.sleep(0.05)
+
+
 def load_store(path=None):
-    path = path or store_path()
-    try:
-        with open(path, encoding='utf-8') as fh: d = json.load(fh)
-        if isinstance(d, dict) and isinstance(d.get('examples'), list): return d
-    except Exception:
-        pass
-    return dict(v=VERSION, enabled=True, examples=[])
+    """Для читання: за будь-якої помилки — порожнє сховище (автообробка просто без прикладів)."""
+    try: return _read(path or store_path()) or _blank()
+    except Exception: return _blank()
 
 
 def save_store(d, path=None):
     path = path or store_path()
-    tmp = path+'.tmp'
+    tmp = '%s.%d.tmp' % (path, os.getpid())
     with open(tmp, 'w', encoding='utf-8') as fh: json.dump(d, fh, ensure_ascii=False, separators=(',', ':'))
-    os.replace(tmp, path)
+    for k in range(40):
+        try:
+            os.replace(tmp, path); break
+        except PermissionError:          # Windows: файл саме читає інший процес
+            if k == 39: raise
+            time.sleep(0.05)
     _CACHE.clear()
+
+
+def _edit(path):
+    """Для змін: справжній вміст або порожнє, лише якщо файлу ще немає."""
+    return _read(path or store_path()) or _blank()
 
 
 def active():
@@ -348,7 +374,7 @@ def add(examples, path=None):
     """Додає приклади; приклад із тим самим ключем (те саме фото) замінює старий."""
     if not examples: return 0
     with _LOCK:
-        d = load_store(path)
+        d = _edit(path)
         keys = {e.get('key') for e in examples if e.get('key')}
         d['examples'] = [e for e in d['examples'] if e.get('key') not in keys]+list(examples)
         d['examples'] = d['examples'][-MAX_EXAMPLES:]
@@ -358,27 +384,55 @@ def add(examples, path=None):
 
 def remove(pred, path=None):
     with _LOCK:
-        d = load_store(path)
+        d = _edit(path)
         n = len(d['examples'])
         d['examples'] = [e for e in d['examples'] if not pred(e)]
         save_store(d, path)
         return n-len(d['examples'])
 
 
-def set_enabled(on, path=None):
+def set_flags(path=None, **kw):
+    """enabled — враховувати приклади при автообробці; log — запам'ятовувати ручні поправки."""
     with _LOCK:
-        d = load_store(path); d['enabled'] = bool(on); save_store(d, path)
+        d = _edit(path)
+        for k, v in kw.items():
+            if k in ('enabled', 'log') and v is not None: d[k] = bool(v)
+        save_store(d, path)
+
+
+def flag(name, path=None):
+    return bool(load_store(path).get(name, True))
+
+
+def stamp(path=None):
+    """Позначка стану пам'яті: змінилася — автообробку фото без ручних поправок треба перерахувати."""
+    try: return os.path.getmtime(path or store_path())
+    except OSError: return None
 
 
 def summary(path=None):
     d = load_store(path)
     ex = d['examples']
-    return dict(enabled=d.get('enabled', True), n=len(ex), pairs=sum(1 for e in ex if e.get('src') == 'pair'),
+    return dict(enabled=d.get('enabled', True), log=d.get('log', True), n=len(ex),
+                pairs=sum(1 for e in ex if e.get('src') == 'pair'),
                 manual=sum(1 for e in ex if e.get('src') == 'manual'),
                 folders=len({e.get('folder') for e in ex if e.get('folder')}))
 
 
 # ------------------------------------------------------------------ приклади з пар і з ручних поправок
+def same_frame(a8, b8, thr=0.55):
+    """Чи це той самий кадр (без іншого кадрування й ретуші композиції): збіг контурів
+    зменшених копій. Колір і яскравість можуть бути будь-якими."""
+    ra, rb = a8.shape[1]/a8.shape[0], b8.shape[1]/b8.shape[0]
+    if abs(ra-rb) > 0.02: return False
+    def edges(x):
+        g = cv2.cvtColor(cv2.resize(x, (96, max(int(96/ra), 8)), interpolation=cv2.INTER_AREA), cv2.COLOR_RGB2GRAY).astype(np.float32)
+        e = np.hypot(cv2.Sobel(g, cv2.CV_32F, 1, 0), cv2.Sobel(g, cv2.CV_32F, 0, 1))
+        return (e-e.mean())/(e.std()+1e-6)
+    return float(np.mean(edges(a8)*edges(b8))) >= thr
+
+
+
 def pair_example(r, ref8, name='', folder=''):
     """Приклад із пари: r — аналіз оригіналу (з зондом), ref8 — готове фото фотографа."""
     pr = r.get('probe'); feat = r.get('feat')
@@ -390,8 +444,8 @@ def pair_example(r, ref8, name='', folder=''):
 
 
 def manual_example(r, final_r, key, name='', folder=''):
-    """Приклад із ручних поправок: що вийшло після повзунків фотографа."""
+    """Приклад із ручних поправок: що вийшло після повзунків фотографа. key — ключ фото."""
     pr = r.get('probe'); feat = r.get('feat')
     if pr is None or feat is None: return None
     m1 = measure(render_probe(pr, final_r))
-    return example(feat, m1, 'manual', name, folder, dict(key='manual:'+key))
+    return example(feat, m1, 'manual', name, folder, dict(key=key))

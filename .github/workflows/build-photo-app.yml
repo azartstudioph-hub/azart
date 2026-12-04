@@ -46,6 +46,11 @@ jobs:
             pyinstaller==5.13.2
           pip list
 
+      - name: Перевірити (тести на Python 3.8)
+        working-directory: photo
+        shell: bash
+        run: python -m unittest discover -s tests -v
+
       - name: Зібрати
         working-directory: photo
         shell: bash

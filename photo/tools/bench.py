@@ -54,6 +54,7 @@ def main():
     ap.add_argument('--code', default=os.path.dirname(HERE))
     ap.add_argument('--sheet', type=int, default=8, help='фото на одному аркуші (0 — без аркушів)')
     ap.add_argument('--only', default='', help='лише ці назви через кому')
+    ap.add_argument('--save', default='', help='зберегти результати програми (зменшені) в цю папку')
     a = ap.parse_args()
     sys.path.insert(0, a.code)
     import enhance as E, azart_io as IO, runner as R
@@ -77,6 +78,10 @@ def main():
         m.update({k: r.get(k) for k in KEEP if r.get(k) is not None})
         per[n] = m
         rows.append((n, rgb, out, ref, m))
+        if a.save:
+            os.makedirs(a.save, exist_ok=True)
+            from PIL import Image
+            Image.fromarray(out).save(os.path.join(a.save, n), quality=92)
         print(fmt(n, m))
     s = summary(per)
     s['seconds_per_photo_scan'] = round(t_scan/max(len(names), 1), 2)
