@@ -51,13 +51,50 @@ def files_in(src, skip=(), deep=True):
 
 
 # ------------------------------------------------------------------ аналіз
+# ручні поправки, які змінюють увесь кадр (а не окремі кольори чи зони)
+GLOBAL_ADJ = ('ev', 'white', 'black', 'mid', 'temp', 'tint', 'contrast', 'sat', 'shadows', 'highlights')
+# що з автообробки «заморожується», коли фотограф починає поправляти фото,
+# на яке вже вплинули його приклади: інакше нові приклади зсували б уже поправлене фото
+FREEZE_KEYS = ('temp', 'tint', 'ev', 'white', 'black')
+
+
+def own_adjust(adj):
+    """Чи має фото власні ручні поправки всього кадру."""
+    return any(abs(float((adj or {}).get(k, 0) or 0)) > 1e-9 for k in GLOBAL_ADJ)
+
+
+def learn_key(path):
+    """Ключ прикладу з ручних поправок цього фото."""
+    return 'manual:'+os.path.normcase(os.path.abspath(path))
+
+
+def analyze_for(rgb, path, off=(), wb=None, adjust=None, freeze=None):
+    """Аналіз так, як його бачить фотограф у програмі.
+    Фото з ручними поправками аналізується без прикладів (поправки рахуються від звичайної
+    автообробки) або з «замороженою» автообробкою, від якої їх починали робити."""
+    own = own_adjust(adjust)
+    r = E.analyze(rgb, off=off, wb=wb, taken=IO.taken_time(path), learn=False if own else None,
+                  folder=os.path.dirname(os.path.abspath(path)), self_key=learn_key(path))
+    if own and freeze:
+        off = set(off or ())
+        for k in FREEZE_KEYS:
+            if k in freeze and k not in off: r[k] = freeze[k]
+        r['frozen'] = True
+        r['changes'] = E.changes_of(r)
+        r['needs'] = any(k in E.MAJOR for k in r['changes'])
+    return r
+
+
 def scan_one(a):
-    """Аналіз одного фото. a = (шлях, поворот, вимкнені значення, баланс зйомки або None, кадрування)."""
+    """Аналіз одного фото. a = (шлях, поворот, вимкнені значення, баланс зйомки або None, кадрування,
+    ручні поправки, заморожена автообробка)."""
     path, rotate, off, wb = a[:4]
     crop = a[4] if len(a) > 4 else None
+    adjust = a[5] if len(a) > 5 else None
+    freeze = a[6] if len(a) > 6 else None
     try:
         rgb, _ = IO.load(path, rotate, max_side=SCAN_SIDE, crop=crop)
-        r = E.analyze(rgb, off=off, wb=wb, taken=IO.taken_time(path))
+        r = analyze_for(rgb, path, off, wb, adjust, freeze)
         r['mark'] = IO.has_mark(path)
         return r
     except Exception:
@@ -67,7 +104,8 @@ def scan_one(a):
 
 def scan_args(path, st, wb=None):
     st = st or {}
-    return (path, int(st.get('rotate', 0) or 0), tuple(st.get('off') or ()), wb, st.get('crop'))
+    return (path, int(st.get('rotate', 0) or 0), tuple(st.get('off') or ()), wb, st.get('crop'),
+            dict(st.get('adjust') or {}), st.get('freeze'))
 
 
 def series(paths, rs):
@@ -97,10 +135,10 @@ def scan(paths, settings=None, mapper=map, progress=None, stop=None):
 
 
 # ------------------------------------------------------------------ обробка
-def process_one(path, dst, r=None, zones=None, adjust=None, off=(), rotate=0, wb=None, crop=None):
+def process_one(path, dst, r=None, zones=None, adjust=None, off=(), rotate=0, wb=None, crop=None, freeze=None):
     rgb, meta = IO.load(path, rotate, crop=crop)
     if r is None:
-        r = E.analyze(rgb, off=off, wb=wb, taken=IO.taken_time(path))
+        r = analyze_for(rgb, path, off, wb, adjust, freeze)
     r = E.with_adjust(r, adjust, off)
     out = E.render(rgb, r, E.P, zones)
     if dst: IO.save(out, dst, meta)
@@ -109,11 +147,12 @@ def process_one(path, dst, r=None, zones=None, adjust=None, off=(), rotate=0, wb
 
 def work(a):
     """Одне фото для паралельної обробки:
-    (шлях, куди, аналіз, зони, поправки, вимкнені, поворот, баланс, кадрування)."""
+    (шлях, куди, аналіз, зони, поправки, вимкнені, поворот, баланс, кадрування, заморожена автообробка)."""
     path, dst, r, zones, adjust, off, rotate, wb = a[:8]
     crop = a[8] if len(a) > 8 else None
+    freeze = a[9] if len(a) > 9 else None
     try:
-        process_one(path, dst, r, zones, adjust, off, rotate, wb, crop)
+        process_one(path, dst, r, zones, adjust, off, rotate, wb, crop, freeze)
         return None
     except Exception:
         import traceback
@@ -155,6 +194,45 @@ def run(src, dst, log=print):
             shutil.copy2(f, out)
             log('  %-24s без змін' % name)
     return rs
+
+
+# ------------------------------------------------------------------ навчання на парах
+def pair_one(a):
+    """Приклад з однієї пари (оригінал, готове фото, папка) для процесів-помічників.
+    Повертає приклад, None (не пара: інше кадрування) або текст помилки."""
+    import learn as LN
+    path, ready, folder = a[:3]
+    try:
+        rgb, _ = IO.load(path, max_side=SCAN_SIDE)
+        ref, _ = IO.load(ready, max_side=SCAN_SIDE)
+        if not LN.same_frame(rgb, ref): return None
+        r = E.analyze(rgb, learn=False, taken=IO.taken_time(path))
+        return LN.pair_example(r, ref, os.path.basename(path), folder)
+    except Exception as e:
+        return '%s: %s' % (os.path.basename(path), e)
+
+
+def match_pairs(orig_dir, ready_dir):
+    """Пари за назвами файлів: спершу той самий відносний шлях, потім та сама назва (без розширення)."""
+    inside = os.path.normcase(os.path.abspath(ready_dir)).startswith(os.path.normcase(os.path.abspath(orig_dir))+os.sep)
+    skip = (os.path.relpath(ready_dir, orig_dir).split(os.sep)[0],) if inside else ()
+    orig = files_in(orig_dir, skip=skip)
+    ready = files_in(ready_dir)
+    # назви без розширення й без різниці у великих/малих літерах (IMG_0016.JPG і img_0016.jpg — одне фото)
+    key = lambda f, base: os.path.splitext(os.path.relpath(f, base))[0].replace(os.sep, '/').lower()
+    stem = lambda f: os.path.splitext(os.path.basename(f))[0].lower()
+    by_rel = {key(f, ready_dir): f for f in ready}
+    by_name = {}
+    for f in ready: by_name.setdefault(stem(f), []).append(f)
+    out = []
+    for f in orig:
+        g = by_rel.get(key(f, orig_dir))
+        if g is None:
+            c = by_name.get(stem(f)) or []
+            g = c[0] if len(c) == 1 else None
+        if g is not None and os.path.normcase(os.path.abspath(g)) != os.path.normcase(os.path.abspath(f)):
+            out.append((f, g))
+    return out, len(orig), len(ready)
 
 
 # ------------------------------------------------------------------ процеси

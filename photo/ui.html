@@ -151,6 +151,30 @@ h3{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim)
 #auto label.offd{color:var(--dim)}
 #auto label small{color:var(--dim);display:block;font-size:12px}
 #auto .none{color:var(--dim);font-size:12.5px}
+#about{margin-top:8px;font-size:12.5px;line-height:1.5}
+#about .tags{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:4px}
+#about .tag{background:#2a2f38;border:1px solid var(--line);border-radius:10px;padding:1px 8px;font-size:11.5px;color:var(--dim)}
+#about .rv{border-left:3px solid #e8c92f;background:#2b2a22;padding:5px 8px;border-radius:6px;margin-top:4px}
+#about .rv b{color:#e8c92f;font-weight:600}
+#about .rv ul{margin:2px 0 0 16px;padding:0}
+#about .lr{color:var(--acc2);margin-top:4px}
+#list .it .flag{margin-left:auto;color:#e8c92f;font-size:11px;flex:none}
+#list .it.has .flag{margin-left:0}
+#list .it.sel .flag{color:#241303}
+h3 .act{float:right;font-size:11.5px;font-weight:400;text-transform:none;letter-spacing:0;color:var(--acc2);cursor:pointer}
+h3 .act:hover{text-decoration:underline}
+#learn{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:60}
+#learn.on{display:flex}
+#learn .box{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 22px;width:min(640px,94vw);max-height:88vh;overflow:auto}
+#learn h2{margin:0 0 6px;font-size:16px;color:var(--acc)}
+#learn h4{margin:14px 0 6px;font-size:13px}
+#learn p{margin:4px 0;font-size:13px;color:var(--dim)}
+#learn .sum{font-size:13.5px;margin:8px 0;padding:8px 10px;background:#262b33;border-radius:8px}
+#learn .two{display:flex;flex-direction:column;gap:6px}
+#learn input[type=text]{width:100%}
+#learn .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+#learn label.chk{color:var(--txt);margin:4px 0}
+#lprog{font-size:12.5px;color:var(--acc2);margin-top:6px;min-height:18px}
 .zl{border:1px solid var(--line);border-radius:7px;padding:7px;margin-bottom:7px;cursor:pointer}
 .zl.sel{border-color:var(--acc)}
 .zl .hdr{display:flex;align-items:center;gap:6px}
@@ -194,6 +218,7 @@ body.hslOpen #btnHsl{border-color:var(--acc)}
   <input type="text" class="sm" id="outdir" value="оброблені" title="Назва папки для результату (структура підпапок зберігається)" onchange="saveMode()">
   <label class="chk" id="restLbl" title="Покласти в папку результату і фото, яким обробка не потрібна (точні копії), щоб там був повний набір."><input type="checkbox" id="copyRest" checked onchange="saveMode()"> + фото без змін</label>
   <button id="btnSave" onclick="saveAll()" disabled title="Ctrl+S">Зберегти результат</button>
+  <button id="btnLearn" onclick="learnOpen(true)" title="Ваші приклади: програма вчиться на ваших поправках і готових фото">🎓 Навчання</button>
   <span id="prog"></span>
 </header>
 <div id="err"></div>
@@ -205,6 +230,7 @@ body.hslOpen #btnHsl{border-color:var(--acc)}
         <option value="all">Усі фото</option>
         <option value="will">Будуть оброблені</option>
         <option value="skip">Без змін</option>
+        <option value="review">Варто глянути</option>
       </select>
       <div id="counts"></div>
       <div id="picked"></div>
@@ -270,10 +296,11 @@ body.hslOpen #btnHsl{border-color:var(--acc)}
         <option value="skip">Не обробляти</option>
       </select></div>
     <div class="multi" id="modeMulti"></div>
+    <div id="about"></div>
     <h3>Підсумкові значення</h3>
     <div id="auto"></div>
     <div class="hint">Зніміть позначку — і це значення не застосовуватиметься до фото.</div>
-    <h3>Поправки до автоматичних</h3>
+    <h3>Поправки до автоматичних <span class="act" onclick="pickSimilar()" title="Вибрати в списку фото тієї ж зйомки, схожі на це (світло, яскравість, колір). Потім «Поправки до вибраних» перенесе на них поправки цього фото (Ctrl+G)">вибрати схожі</span></h3>
     <div id="sliders"></div>
     <h3>Зони</h3>
     <div id="zones"></div>
@@ -289,6 +316,31 @@ body.hslOpen #btnHsl{border-color:var(--acc)}
     </div>
   </div>
 </main>
+<div id="learn" onclick="if(event.target===this)learnOpen(false)"><div class="box">
+  <h2>Навчання на ваших прикладах</h2>
+  <p>Програма запам'ятовує, яким ви хочете бачити фото: світлоту облич, колір шкіри, глибину чорного, світлі місця.
+    Для нового фото вона шукає схожі приклади (схоже світло, яскравість, обличчя) і зсуває автообробку туди,
+    куди ви зсували схожі кадри. Що менше схожих прикладів, то слабший зсув: на незнайомих кадрах лишаються звичайні правила.
+    Приклади з тієї ж папки важать більше, тож кілька поправлених фото підказують, як обробити решту зйомки.</p>
+  <div class="sum" id="lsum">…</div>
+  <label class="chk"><input type="checkbox" id="lEnabled" onchange="learnSet()"> Враховувати приклади під час автообробки</label>
+  <label class="chk"><input type="checkbox" id="lLog" onchange="learnSet()"> Запам'ятовувати мої ручні поправки як приклади</label>
+  <h4>Додати приклади з готових фото</h4>
+  <p>Вкажіть папку з оригіналами і папку з тими самими фото, обробленими вами (назви файлів однакові, підпапки теж підійдуть).
+    Фото з іншим кадруванням пропускаються. Що більше пар (100–200 і більше, з різних зйомок), то точніше.</p>
+  <div class="two">
+    <input type="text" id="lOrig" placeholder="Папка з оригіналами">
+    <input type="text" id="lReady" placeholder="Папка з готовими фото (ваша обробка)">
+  </div>
+  <div class="btns"><button class="pri" id="lAdd" onclick="learnPairs()">Додати приклади</button></div>
+  <div id="lprog"></div>
+  <h4>Забути</h4>
+  <div class="btns">
+    <button onclick="learnForget('folder')" id="lForgetHere">Приклади з цієї папки</button>
+    <button class="warn" onclick="learnForget('all')">Усі приклади</button>
+    <button onclick="learnOpen(false)" style="margin-left:auto">Закрити</button>
+  </div>
+</div></div>
 <div id="help" onclick="if(event.target===this)help(false)"><div class="box">
   <div class="g"><h4>Загальні</h4>
     <p><span><kbd>Ctrl</kbd>+<kbd>Z</kbd></span><span>скасувати</span></p>
@@ -307,7 +359,9 @@ body.hslOpen #btnHsl{border-color:var(--acc)}
     <p><span><kbd>Shift</kbd>+клік</span><span>вибрати від… до</span></p>
     <p><span>клік по папці</span><span>вибрати всі фото папки</span></p>
     <p><span><kbd>Ctrl</kbd>+<kbd>D</kbd></span><span>зняти вибір</span></p>
-    <p><span><kbd>↑</kbd> <kbd>↓</kbd></span><span>фото вище / нижче (у списку)</span></p></div>
+    <p><span><kbd>↑</kbd> <kbd>↓</kbd></span><span>фото вище / нижче (у списку)</span></p>
+    <p><span><kbd>Ctrl</kbd>+<kbd>G</kbd></span><span>вибрати схожі фото зйомки</span></p>
+    <p><span>⚑</span><span>варто глянути самому</span></p></div>
   <div class="g"><h4>Інструменти</h4>
     <p><span><kbd>C</kbd></span><span>кадрування (<kbd>Enter</kbd> / <kbd>Esc</kbd>)</span></p>
     <p><span><kbd>X</kbd></span><span>орієнтація рамки кадру</span></p>
@@ -367,7 +421,8 @@ const AUTO=[
  ['guard','Світлі ділянки облич',()=>'притримано, щоб не пересвітились'],
  ['light','Нерівне світло',()=>'темніший бік кадру піднято'],
  ['redeye','Червоні очі',v=>{const n=v&&v.length||0,m=n%10,h=n%100;
-   return 'прибрано червоне: '+n+' '+(m===1&&h!==11?'око':m>=2&&m<=4&&(h<12||h>14)?'ока':'очей')+' (позначені пунктиром)'}]];
+   return 'прибрано червоне: '+n+' '+(m===1&&h!==11?'око':m>=2&&m<=4&&(h<12||h>14)?'ока':'очей')+' (позначені пунктиром)'}],
+ ['learned','Ваші приклади',v=>v&&v.n?'враховано схожих: '+v.n+' (вплив '+Math.round(v.conf*100)+'%)':'']];
 const ST={wait:'Аналізується…',need:'Потребує обробки',ok:'Обробка не потрібна — фото лишиться без змін',
  done:'Уже оброблене цією програмою — пропускається',err:'Не вдалося прочитати файл'};
 // кольори окремо: [ключ, назва, колір кружечка, відтінок у градусах]
@@ -427,7 +482,7 @@ async function watchScan(){
 }
 function shown(f){
   const s=S.status[f]||{},flt=$('#filter').value;
-  if(flt==='will')return !!s.will; if(flt==='skip')return !s.will; return true;
+  if(flt==='will')return !!s.will; if(flt==='skip')return !s.will; if(flt==='review')return !!s.rv; return true;
 }
 const visible=()=>S.files.filter(f=>shown(f)||f===S.cur);
 function drawList(){
@@ -443,6 +498,7 @@ function drawList(){
       h.onclick=e=>pickDir(dn,e); l.appendChild(h);}
     const s=S.status[f]||{st:'wait'},d=el('div','it');
     d.appendChild(el('i')); d.appendChild(document.createTextNode(many?baseName(f):f));
+    if(s.rv){const g=el('span','flag','⚑');g.title='Варто глянути';d.appendChild(g)}
     d.className='it'+(many?' in':'')+(f===S.cur?' sel':S.picked.has(f)?' pk':'')+' st-'+s.st+(s.mode==='force'?' force':'')+(s.mode==='skip'?' skip':'')+(s.manual?' has':'');
     d.title=f+' — '+ST[s.st]+(s.mode==='force'?' · ви обрали обробити':s.mode==='skip'?' · ви обрали не обробляти':'');
     d.onclick=e=>listClick(f,e); d.dataset.f=f; l.appendChild(d);});
@@ -452,6 +508,8 @@ function drawList(){
   let t='Буде оброблено: <b>'+will+'</b> з '+all;
   if(many)t+=' · папок: '+dirs.size;
   if(done)t+='<br>Уже оброблених раніше: '+done;
+  const rv=S.files.filter(f=>(S.status[f]||{}).rv).length;
+  if(rv)t+='<br><a href="#" style="color:#e8c92f" onclick="$(\'#filter\').value=\'review\';saveMode();drawList();return false">⚑ Варто глянути: '+rv+'</a>';
   if(S.scan&&!S.scan.done)t+='<br>Аналіз: '+S.scan.i+' з '+S.scan.n;
   $('#counts').innerHTML=t;
   $('#btnProc').textContent=will?'Обробити ('+will+')':'Обробити';
@@ -661,7 +719,15 @@ function holdOriginal(on){
 }
 
 // =================================================================== правий бік: значення
+function drawAbout(){
+  const box=$('#about'), I=S.info; box.innerHTML=''; if(!I)return;
+  if(I.tags&&I.tags.length){const t=el('div','tags');I.tags.forEach(x=>t.appendChild(el('span','tag',x)));box.appendChild(t)}
+  if(I.review&&I.review.length){const r=el('div','rv');r.innerHTML='<b>⚑ Варто глянути</b>';const u=el('ul');
+    I.review.forEach(x=>{const li=el('li');li.textContent=x;u.appendChild(li)});r.appendChild(u);box.appendChild(r)}
+  if(I.frozen)box.appendChild(el('div','lr','Поправки рахуються від автообробки, яку ви бачили, коли почали їх робити (нові приклади її не змінюють).'));
+}
 function drawAuto(){
+  drawAbout();
   const box=$('#auto'), I=S.info; box.innerHTML='';
   if(!I){box.innerHTML='<div class="none">…</div>';return}
   const off=st().off||[], keys=AUTO.filter(a=>(I.changes||[]).includes(a[0])||off.includes(a[0]));
@@ -1051,6 +1117,56 @@ async function applyAll(){
   const d=await (await post('/api/apply_all',{from:S.cur,to})).json();
   S.settings=d.settings; S.status=d.status||S.status; drawList();
 }
+async function pickSimilar(){
+  if(!S.cur)return;
+  const d=await (await fetch('/api/similar?file='+enc(S.cur))).json();
+  if(d.error)return err(d.error);
+  const fs=d.files||[];
+  if(!fs.length){$('#prog').textContent='Схожих фото в цій зйомці не знайдено (або аналіз ще триває).';return}
+  S.picked=new Set([S.cur,...fs]); drawList();
+  $('#prog').textContent='Вибрано схожих: '+fs.length+'. «Поправки до вибраних» перенесе на них поправки цього фото.';
+}
+let LST=null;
+async function learnOpen(on){
+  $('#learn').classList.toggle('on',on); if(!on)return;
+  if(!$('#lOrig').value&&S.files.length)$('#lOrig').value=$('#path').value;
+  learnDraw(await (await fetch('/api/learn')).json());
+}
+function learnDraw(d){
+  LST=d;
+  let t='Прикладів: <b>'+d.n+'</b>';
+  if(d.n)t+=' (з готових фото: '+d.pairs+', ваші поправки: '+d.manual+'; папок: '+d.folders+')';
+  if(d.here!=null)t+='<br>З цієї папки: '+d.here;
+  if(!d.n)t+='<br><span style="color:var(--dim)">Поки що порожньо. Поправте кілька фото повзунками або додайте пари нижче.</span>';
+  $('#lsum').innerHTML=t; $('#lEnabled').checked=!!d.enabled; $('#lLog').checked=!!d.log;
+  $('#lForgetHere').disabled=!d.here;
+  const j=d.job;
+  if(j){
+    if(j.error)$('#lprog').textContent='Помилка: '+j.error;
+    else if(!j.done)$('#lprog').textContent='Додаю приклади: '+j.i+' з '+j.n+'…';
+    else $('#lprog').textContent='Додано прикладів: '+j.added+(j.skipped?' · пропущено (інше кадрування): '+j.skipped:'')+
+      (j.n===0?' · пар не знайдено: перевірте, що назви файлів однакові (оригіналів '+j.n_orig+', готових '+j.n_ready+')':'')+
+      (j.errors&&j.errors.length?' · помилок: '+j.errors.length:'');
+    $('#lAdd').disabled=!j.done;
+  }
+}
+async function learnSet(){
+  learnDraw(await (await post('/api/learn',{enabled:$('#lEnabled').checked,log:$('#lLog').checked})).json());
+  if(S.cur)refresh(true);
+}
+async function learnForget(w){
+  if(!confirm(w==='all'?'Забути всі приклади? Програма повернеться до звичайних правил.':'Забути приклади з цієї папки (ваші поправки тут і додані пари)?'))return;
+  learnDraw(await (await post('/api/learn',{forget:w})).json()); if(S.cur)refresh(true);
+}
+async function learnPairs(){
+  const o=$('#lOrig').value.trim(), g=$('#lReady').value.trim();
+  if(!o||!g)return $('#lprog').textContent='Вкажіть обидві папки.';
+  const r=await (await post('/api/learn_pairs',{orig:o,ready:g})).json();
+  if(r.error)return $('#lprog').textContent=r.error;
+  $('#lAdd').disabled=true;
+  const t=setInterval(async()=>{const d=await (await fetch('/api/learn')).json();learnDraw(d);
+    if(!d.job||d.job.done){clearInterval(t);if(S.cur)refresh(true)}},900);
+}
 async function openPs(exe){
   const files=picked(); if(!files.length)return;
   $('#prog').textContent='Відкриваю в Photoshop…';
@@ -1079,6 +1195,7 @@ document.addEventListener('keydown',e=>{
   const typing=t.matches&&t.matches('input[type=text],input[type=number],textarea');
   const inRange=t.matches&&t.matches('input[type=range],select');
   if($('#help').classList.contains('on')){if(code==='Escape'||code==='F1'){e.preventDefault();help(false)}return}
+  if($('#learn').classList.contains('on')){if(code==='Escape'){e.preventDefault();learnOpen(false)}return}
   if(code==='F1'||(code==='Slash'&&sh&&!typing)){e.preventDefault();help(true);return}
   if(typing){
     if(code==='Escape')t.blur();
@@ -1088,7 +1205,7 @@ document.addEventListener('keydown',e=>{
   if(ctrl){
     const k={KeyZ:()=>sh?redo():undo(),KeyY:redo,KeyO:()=>{$('#path').focus();$('#path').select()},
       KeyS:()=>{if(!$('#btnSave').disabled)saveAll()},KeyE:()=>openPs(),KeyJ:dupZone,
-      KeyH:()=>{S.hideZones=!S.hideZones;paintZones()},
+      KeyH:()=>{S.hideZones=!S.hideZones;paintZones()},KeyG:pickSimilar,
       KeyA:()=>{if(S.overList||document.activeElement===$('#list'))pickAll()},KeyD:pickNone,
       Digit0:zoomFit,Numpad0:zoomFit,Digit1:()=>zoom100(),Numpad1:()=>zoom100(),
       Equal:()=>zoomTo((Z.k||L.fit)*1.25),NumpadAdd:()=>zoomTo((Z.k||L.fit)*1.25),
