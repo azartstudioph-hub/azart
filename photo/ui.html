@@ -152,6 +152,9 @@ h3{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim)
 #auto label small{color:var(--dim);display:block;font-size:12px}
 #auto .none{color:var(--dim);font-size:12.5px}
 #about{margin-top:8px;font-size:12.5px;line-height:1.5}
+#about .zl{display:flex;align-items:center;gap:6px;margin:1px 0}
+#about .zl i{width:12px;height:12px;border-radius:3px;flex:none;border:1px solid rgba(255,255,255,.25)}
+#about .zl small{color:var(--dim);margin-left:auto}
 #about .tags{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:4px}
 #about .tag{background:#2a2f38;border:1px solid var(--line);border-radius:10px;padding:1px 8px;font-size:11.5px;color:var(--dim)}
 #about .rv{border-left:3px solid #e8c92f;background:#2b2a22;padding:5px 8px;border-radius:6px;margin-top:4px}
@@ -241,6 +244,7 @@ body.hslOpen #btnHsl{border-color:var(--acc)}
     <div id="bar">
       <button id="btnSplit" onclick="setView('split')" title="Оригінал і результат поруч (Y)">Поруч</button>
       <button id="btnWipe" onclick="setView('wipe')" title="До і після на одному фото, лінію можна рухати (Shift+Y)">Шторка</button>
+      <button id="btnZview" onclick="zonesView()" title="Як програма розділила кадр: обличчя, шкіра, одяг, фон і їхні світлі, темні, кольорові місця (Z)">Зони кадру</button>
       <button id="btnWipeDir" class="ic" onclick="wipeDir()" title="Лінія шторки вертикальна / горизонтальна" style="display:none">⇅</button>
       <span class="sep"></span>
       <button class="ic" onclick="rot(-90)" title="Повернути вліво (Shift+R)">↺</button>
@@ -361,6 +365,7 @@ body.hslOpen #btnHsl{border-color:var(--acc)}
     <p><span><kbd>Ctrl</kbd>+<kbd>D</kbd></span><span>зняти вибір</span></p>
     <p><span><kbd>↑</kbd> <kbd>↓</kbd></span><span>фото вище / нижче (у списку)</span></p>
     <p><span><kbd>Ctrl</kbd>+<kbd>G</kbd></span><span>вибрати схожі фото зйомки</span></p>
+    <p><span><kbd>Z</kbd></span><span>показати зони кадру (обличчя, шкіра, одяг, фон)</span></p>
     <p><span>⚑</span><span>варто глянути самому</span></p></div>
   <div class="g"><h4>Інструменти</h4>
     <p><span><kbd>C</kbd></span><span>кадрування (<kbd>Enter</kbd> / <kbd>Esc</kbd>)</span></p>
@@ -420,6 +425,11 @@ const AUTO=[
  ['whites_hi','Білий одяг: світлі місця',()=>'притримано, щоб складки не вигоріли'],
  ['guard','Світлі ділянки облич',()=>'притримано, щоб не пересвітились'],
  ['light','Нерівне світло',()=>'темніший бік кадру піднято'],
+ ['face_ev','Обличчя окремо',v=>v&&v.length?'світліше на '+Math.max(...v.map(b=>b[4])).toFixed(2)+' EV лише обличчя (як виділення з розтушуванням)':''],
+ ['regions','Зони кадру',v=>v?Object.keys(v).length+' '+(Object.keys(v).length===1?'зона':'зони')+' окремо (кнопка «Зони кадру» покаже які)':''],
+ ['curve','Крива',()=>'тіні й світлі місця — як на ваших схожих фото'],
+ ['contrast','Контраст',v=>v?(v>0?'більше':'менше')+' на '+Math.round(Math.abs(v)*100):''],
+ ['sat','Насиченість',v=>v?(v>0?'+':'−')+Math.round(Math.abs(v)*100)+'%':''],
  ['redeye','Червоні очі',v=>{const n=v&&v.length||0,m=n%10,h=n%100;
    return 'прибрано червоне: '+n+' '+(m===1&&h!==11?'око':m>=2&&m<=4&&(h<12||h>14)?'ока':'очей')+' (позначені пунктиром)'}],
  ['learned','Ваші приклади',v=>v&&v.n?'враховано схожих: '+v.n+' (вплив '+Math.round(v.conf*100)+'%)':'']];
@@ -611,6 +621,7 @@ async function doRefresh(){
   S.afterURL=URL.createObjectURL(blob);
   if(!S.holding)$('#img').src=S.afterURL; $('#cap').textContent='після';
   drawAuto(); drawStatus(); drawList(); paintZones();
+  if(S.zview)zonesView(true);
 }
 
 // =================================================================== масштаб і рух
@@ -720,7 +731,15 @@ function holdOriginal(on){
 
 // =================================================================== правий бік: значення
 function drawAbout(){
-  const box=$('#about'), I=S.info; box.innerHTML=''; if(!I)return;
+  const box=$('#about'), I=S.info; box.innerHTML='';
+  if(S.zview&&S.zlegend){
+    const h=el('div','lr','Зони кадру:');box.appendChild(h);
+    S.zlegend.forEach(z=>{const d=el('div','zl');const c=el('i');c.style.background=z.color;d.appendChild(c);
+      d.appendChild(document.createTextNode(z.name));
+      const a=z.adj?Object.entries(z.adj).map(([k,v])=>k==='ev'?(v>0?'світліше ':'темніше ')+Math.abs(v).toFixed(2)+' EV':(v>0?'насиченіше ':'менш насичено ')+Math.round(Math.abs(v)*100)+'%').join(', '):'';
+      d.appendChild(el('small',null,(a?a+' · ':'')+z.share+'%'));box.appendChild(d)});
+  }
+  if(!I)return;
   if(I.tags&&I.tags.length){const t=el('div','tags');I.tags.forEach(x=>t.appendChild(el('span','tag',x)));box.appendChild(t)}
   if(I.review&&I.review.length){const r=el('div','rv');r.innerHTML='<b>⚑ Варто глянути</b>';const u=el('ul');
     I.review.forEach(x=>{const li=el('li');li.textContent=x;u.appendChild(li)});r.appendChild(u);box.appendChild(r)}
@@ -1117,6 +1136,19 @@ async function applyAll(){
   const d=await (await post('/api/apply_all',{from:S.cur,to})).json();
   S.settings=d.settings; S.status=d.status||S.status; drawList();
 }
+async function zonesView(on){
+  S.zview=on===undefined?!S.zview:on; $('#btnZview').classList.toggle('on',S.zview);
+  if(!S.zview){S.zlegend=null;if(S.afterURL)$('#img').src=S.afterURL;$('#cap').textContent='після';drawAbout();return}
+  if(!S.cur)return;
+  $('#cap').textContent='зони кадру…';
+  const f=S.cur, r=await fetch('/api/zones?file='+enc(f)+'&side='+S.side);
+  if(!S.zview||f!==S.cur)return;
+  if(!r.ok){$('#cap').textContent='зони недоступні';return}
+  S.zlegend=JSON.parse(r.headers.get('X-Legend')||'[]');
+  if(S.zoneURL)URL.revokeObjectURL(S.zoneURL);
+  S.zoneURL=URL.createObjectURL(await r.blob()); $('#img').src=S.zoneURL; $('#cap').textContent='зони кадру';
+  drawAbout();
+}
 async function pickSimilar(){
   if(!S.cur)return;
   const d=await (await fetch('/api/similar?file='+enc(S.cur))).json();
@@ -1231,7 +1263,7 @@ document.addEventListener('keydown',e=>{
   if(code.startsWith('Arrow')&&S.sel>=0){e.preventDefault();const d=sh?10:1;
     nudge(code==='ArrowLeft'?-d:code==='ArrowRight'?d:0,code==='ArrowUp'?-d:code==='ArrowDown'?d:0);return}
   const k={KeyC:cropStart,KeyM:()=>setTool(sh?'ellipse':'rect'),KeyL:()=>setTool('lasso'),KeyJ:()=>setTool('eye'),
-    KeyR:()=>rot(sh?-90:90),KeyY:()=>setView(sh?'wipe':'split'),
+    KeyR:()=>rot(sh?-90:90),KeyY:()=>setView(sh?'wipe':'split'),KeyZ:()=>zonesView(),
     Delete:()=>{if(S.sel>=0)delZone(S.sel)},Backspace:()=>{if(S.sel>=0)delZone(S.sel)},
     Escape:()=>{if(S.tool){S.tool=null;toolUI()}else if(S.sel>=0){S.sel=-1;drawZones()}},
     ArrowLeft:()=>step(-1),ArrowRight:()=>step(1),ArrowUp:()=>step(-1),ArrowDown:()=>step(1),

@@ -11,7 +11,7 @@ a = Analysis(
     binaries=[],
     datas=[('ui.html', '.'), ('models/yunet2.onnx', 'models'), ('models/pphumanseg.onnx', 'models'),
            ('models/README.md', 'models'), ('README.md', '.')],
-    hiddenimports=['enhance', 'runner', 'azart_io', 'learn', 'perceive'],
+    hiddenimports=['enhance', 'runner', 'azart_io', 'learn', 'perceive', 'regions'],
     hookspath=[], runtime_hooks=[],
     excludes=['matplotlib', 'tkinter', 'scipy', 'skimage', 'pandas', 'IPython'],
     noarchive=False,

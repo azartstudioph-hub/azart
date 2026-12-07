@@ -55,7 +55,17 @@ def files_in(src, skip=(), deep=True):
 GLOBAL_ADJ = ('ev', 'white', 'black', 'mid', 'temp', 'tint', 'contrast', 'sat', 'shadows', 'highlights')
 # що з автообробки «заморожується», коли фотограф починає поправляти фото,
 # на яке вже вплинули його приклади: інакше нові приклади зсували б уже поправлене фото
-FREEZE_KEYS = ('temp', 'tint', 'ev', 'white', 'black')
+FREEZE_KEYS = ('temp', 'tint', 'ev', 'white', 'black', 'face_ev')
+
+
+def freeze_of(r):
+    """Що заморозити з автообробки r (числа; «обличчя окремо» — список овалів)."""
+    out = {}
+    for k in FREEZE_KEYS:
+        v = r.get(k)
+        if v is None: continue
+        out[k] = [list(map(float, b)) for b in v] if k == 'face_ev' else float(v)
+    return out
 
 
 def own_adjust(adj):
@@ -78,7 +88,8 @@ def analyze_for(rgb, path, off=(), wb=None, adjust=None, freeze=None):
     if own and freeze:
         off = set(off or ())
         for k in FREEZE_KEYS:
-            if k in freeze and k not in off: r[k] = freeze[k]
+            if k not in off and k != 'face_ev' and k in freeze: r[k] = freeze[k]
+        if 'face_ev' not in off: r['face_ev'] = [tuple(b) for b in freeze.get('face_ev') or []] or None
         r['frozen'] = True
         r['changes'] = E.changes_of(r)
         r['needs'] = any(k in E.MAJOR for k in r['changes'])
