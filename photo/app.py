@@ -568,6 +568,21 @@ class H(BaseHTTPRequestHandler):
                                 kept=base.get('wb_kept'))
                 return self._send(200, body, 'image/jpeg',
                                   {'X-Info': json.dumps(info), 'X-Token': q.get('tok', [''])[0]})
+            if u.path == '/api/zones':
+                f = self._file(q)
+                if not f: return self._json(dict(error='немає файлу'), 404)
+                import regions as RG
+                side = int(q.get('side', [PREVIEW_MAX])[0] or PREVIEW_MAX)
+                with LOCK:
+                    r = analysis(f)
+                    img = small_image(f, side=side)
+                if not r.get('seg'): return self._json(dict(error='зон немає'), 404)
+                ms = RG.masks(img, r['seg'])
+                share = {k: round(float(v.mean())*100, 1) for k, v in ms.items()}
+                legend = [dict(k=k, name=RG.NAMES[k], color='#%02x%02x%02x' % RG.COLORS[k], share=share[k],
+                               adj=(r.get('regions') or {}).get(k)) for k in RG.KEYS if share[k] >= 0.3]
+                return self._send(200, jpeg(RG.overlay(img, r['seg']), 86), 'image/jpeg',
+                                  {'X-Legend': json.dumps(legend)})
             if u.path == '/api/progress':
                 return self._json(STATE['job'] or dict(done=True, stage='none'))
             if u.path == '/api/learn':

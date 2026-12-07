@@ -52,6 +52,14 @@ P = dict(
     face_dark=80.0, face_dark_to=77.0, ev_min=-0.4,    # надто світлі обличчя — притемнюємо
     # --- обличчя окремо (як виділена зона з розтушуванням): ΔL* шкіри ---
     dodge_from=64.0, dodge_to=72.0, dodge_max=6.0, dodge_min=1.0, dodge_cap=0.6,
+    # --- зони кадру без прикладів: звичка фотографа в середньому (ΔL*, ΔC* відносно решти кадру) ---
+    region_prior={},
+    # --- звідки біла точка: 'all' — увесь кадр без облич; 'people' — лише люди (якщо їх
+    #     щонайменше white_people_min кадру); 'bg_hi' — без світлих місць фону ---
+    white_from='all', white_people_min=0.08, white_bg_hi=235.0,
+    sat_auto=0.0, curve_sh_auto=0.0, curve_hi_auto=0.0,
+    # --- звичка фотографа (середня зміна від оригіналу за його парами) і яку частку брати ---
+    style_prior={}, style_conf=0.5,
     # --- сильне кольорове світло: методи оцінки згодні, а світло далеко від білого ---
     cl_blue=0.6, cl_warm=1.0, cl_green=0.6, blur_thr=0.15,
     face_hi=81.0,                    # світліші біла точка не робить
@@ -83,10 +91,11 @@ P = dict(
 )
 
 # назви автоматичних значень, які можна вимкнути
-AUTO_KEYS = ('white', 'black', 'ev', 'gamma', 'temp', 'tint', 'whites', 'whites_hi', 'guard', 'light', 'face_ev', 'redeye',
-             'learned')
+AUTO_KEYS = ('white', 'black', 'ev', 'gamma', 'curve', 'contrast', 'sat', 'temp', 'tint', 'whites', 'whites_hi', 'guard',
+             'light', 'face_ev', 'regions', 'redeye', 'learned')
 # без чого фото вважається «не потребує обробки»: сама лише чорна точка — не привід
-MAJOR = ('white', 'ev', 'gamma', 'temp', 'tint', 'whites', 'whites_hi', 'guard', 'light', 'face_ev', 'redeye')
+MAJOR = ('white', 'ev', 'gamma', 'curve', 'contrast', 'sat', 'temp', 'tint', 'whites', 'whites_hi', 'guard', 'light',
+         'face_ev', 'regions', 'redeye')
 
 # ------------------------------------------------------------------ базові функції
 def s2l(x): return np.where(x <= 0.04045, x/12.92, ((x+0.055)/1.055)**2.4).astype(np.float32)
@@ -317,6 +326,11 @@ def levels(v, r):
     np.minimum(t, 1, out=t)
     g = r.get('gamma', 1.0)
     if abs(g-1) > 1e-3: np.power(t, g, out=t)
+    # крива: підняти тіні (пік на третині) і притримати світлі місця (пік на двох третинах)
+    a, b = float(r.get('curve_sh', 0.0)), float(r.get('curve_hi', 0.0))
+    if abs(a) > 1e-3 or abs(b) > 1e-3:
+        u = 1-t
+        t = t+6.75*t*u*(a*u-b*t)
     c = r.get('contrast', 0.0)
     if abs(c) > 0.005:
         s = 0.5-np.sin(np.arcsin(np.clip(1-2*t, -1, 1))/3)
@@ -738,13 +752,17 @@ def analyze(rgb8, p=P, off=(), wb=None, taken=None, learn=None, folder=None, sel
              shadows=0.0, highlights=0.0, contrast=0.0, sat=0.0)
     sidx = skin_index(sm, faces)
     allidx = _merge_idx(sidx)
-    import learn as LN, perceive as PC
+    import learn as LN, perceive as PC, regions as RG
+    base = sm.astype(np.float32)/255.0
+    person = person_prob(small_for_mask(base, p))
     if boxes:
         big = max(f['sbox'][2] for f in faces)
         main_idx = [idx for f, idx in zip(faces, sidx) if idx is not None and f['sbox'][2] >= p['main_face']*big]
     else: main_idx = None
     main_boxes = [b for f, b in zip(faces, boxes) if f['sbox'][2] >= p['main_face']*big] if boxes else []
-    pr = LN.make_probe(sm, main_idx, main_boxes)
+    # зони кадру: обличчя, шкіра, одяг і волосся, фон
+    r['seg'] = RG.info(sm, faces, boxes, person, sidx)
+    pr = LN.make_probe(sm, main_idx, main_boxes, r['seg'])
     r['probe'] = pr
     r['feat'] = LN.features(LN.measure(pr), r)
     com = PC.committee(s2l(small_for_mask(sm.astype(np.float32)/255.0, dict(p, mask_side=360))))
@@ -752,9 +770,16 @@ def analyze(rgb8, p=P, off=(), wb=None, taken=None, learn=None, folder=None, sel
     # 1) колір — оцінюємо на кадрі після рівнів, тобто таким, яким його побачать.
     #    Повторюємо, доки кадр із поправкою вже не просить нової (залишок менший
     #    за мертву зону): тож повторна обробка готового фото нічого не змінює.
-    base = sm.astype(np.float32)/255.0
     faces_m = ellipse_mask((hs, ws), boxes, grow=(0.62, 0.80), soft=(0.7, 1.05)) > 0.3 if boxes else None
-    person = person_prob(small_for_mask(base, p))
+    # зони, що не впливають на білу точку: обличчя (їх бережемо окремо) і світлі місця фону
+    # (вікна, лампи, білі стіни) — фотограф дає їм вигоріти, щоб люди були світлими
+    if p['white_from'] != 'all' and person is not None:
+        pm = cv2.resize(person, (ws, hs), interpolation=cv2.INTER_LINEAR) < 0.5
+        if p['white_from'] == 'people' and (~pm).mean() > p['white_people_min']:
+            faces_m = pm if faces_m is None else (faces_m | pm)
+        elif p['white_from'] == 'bg_hi':
+            bh = pm & ((base @ LUMA8)*255 > p['white_bg_hi'])
+            faces_m = bh if faces_m is None else (faces_m | bh)
     r['person'] = person is not None
     dt = dn = 0.0
     info = {}
@@ -801,6 +826,12 @@ def analyze(rgb8, p=P, off=(), wb=None, taken=None, learn=None, folder=None, sel
     if 'white' not in off: r['white'] = round(w, 1)
     if 'black' not in off: r['black'] = round(b, 1)
 
+    # звичні поправки фотографа: трохи насиченості, підняті тіні, притримані світлі місця
+    # (до рішення про експозицію — тож світлота облич їх уже враховує)
+    if p['sat_auto'] and 'sat' not in off: r['sat'] = float(p['sat_auto'])
+    if 'curve' not in off:
+        if p['curve_sh_auto']: r['curve_sh'] = float(p['curve_sh_auto'])
+        if p['curve_hi_auto']: r['curve_hi'] = float(p['curve_hi_auto'])
     # 4) обличчя: світлота шкіри після рівнів
     if allidx is not None:
         px0 = pre[allidx[0], allidx[1]]
@@ -866,7 +897,19 @@ def analyze(rgb8, p=P, off=(), wb=None, taken=None, learn=None, folder=None, sel
                 if k not in off: r[k] = r2[k]
             for k in ('white', 'black', 'ev'):
                 if k not in off: r[k] = r2[k]
+            for k in ('contrast', 'gamma', 'sat'):
+                if k not in off and k in r2: r[k] = r2[k]
+            if 'curve' not in off:
+                for k in ('curve_sh', 'curve_hi'):
+                    if k in r2: r[k] = r2[k]
             r['learned'] = linfo
+    # 4б') без схожих прикладів — звичка фотографа: форма кривої (тіні, світлі) і насиченість
+    if not r.get('learned') and p['style_prior'] and 'style' not in off:
+        r2, sinfo = LN.prior_guide(r, pr, r['feat'], p['style_prior'], p['style_conf'])
+        if sinfo:
+            for k in ('gamma', 'sat', 'curve_sh', 'curve_hi'):
+                if k in r2 and k not in off: r[k] = r2[k]
+            r['style'] = sinfo
     # 4в) обличчя окремо: фотограф виділяє обличчя й освітлює лише їх, а не весь кадр
     if main_boxes and 'face_ev' not in off:
         fx = (r.get('learned') or {}).get('target', {}).get('face_x')
@@ -879,6 +922,14 @@ def analyze(rgb8, p=P, off=(), wb=None, taken=None, learn=None, folder=None, sel
         if fx is not None and fx >= p['dodge_min']:
             e = LN.dodge_ev(pr, r, fx, p['dodge_cap'])
             if e >= 0.05: r['face_ev'] = [tuple(b)+(round(e, 2),) for b in main_boxes]
+    # 4г) зони кадру: фон, одяг, шкіра — світліше чи насиченіше відносно решти кадру,
+    #     як фотограф робить виділеннями; без прикладів — його звичка в середньому
+    if pr.get('reg') is not None and 'regions' not in off:
+        lt = (r.get('learned') or {}).get('target') or {}
+        tg = {k: v for k, v in lt.items() if k in LN.REG_KEYS}
+        if not tg: tg = dict(p['region_prior'])
+        reg = LN.region_steer(pr, r, tg)
+        if reg: r['regions'] = reg
     if r['ev']: pre = _pre_small(sm, r)
     out = _tone_small(sm, r, pre)
     if allidx is not None: r['skinL_out'] = round(skin_L_of(out, allidx), 1)
@@ -944,6 +995,9 @@ def changes_of(r, p=P):
     if r.get('black', 0) >= p['black_min']: ch.append('black')
     if abs(r.get('ev', 0)) >= 0.05: ch.append('ev')
     if abs(r.get('gamma', 1)-1) >= 0.015: ch.append('gamma')
+    if abs(r.get('contrast', 0)) >= 0.02: ch.append('contrast')
+    if abs(r.get('curve_sh', 0)) >= 0.005 or abs(r.get('curve_hi', 0)) >= 0.005: ch.append('curve')
+    if abs(r.get('sat', 0)) >= 0.02: ch.append('sat')
     if abs(r.get('temp', 0)) >= 0.004: ch.append('temp')
     if abs(r.get('tint', 0)) >= 0.004: ch.append('tint')
     if r.get('whites'): ch.append('whites')
@@ -951,6 +1005,7 @@ def changes_of(r, p=P):
     if r.get('guard'): ch.append('guard')
     if r.get('light'): ch.append('light')
     if r.get('face_ev'): ch.append('face_ev')
+    if r.get('regions'): ch.append('regions')
     if r.get('redeye'): ch.append('redeye')
     if r.get('learned'): ch.append('learned')
     return ch
@@ -1173,7 +1228,7 @@ def apply_hsl(srgb, hsl):
 # ------------------------------------------------------------------ відтворення
 def _manual_float(r, zones):
     zones = [z for z in zones or [] if z.get('shape') != 'eye']
-    return bool(r.get('light') or r.get('face_ev') or zones or r.get('hsl') or abs(r.get('shadows', 0)) > 1e-3
+    return bool(r.get('light') or r.get('face_ev') or r.get('regions') or zones or r.get('hsl') or abs(r.get('shadows', 0)) > 1e-3
                 or abs(r.get('highlights', 0)) > 1e-3 or abs(r.get('sat', 0)) > 1e-3)
 
 
@@ -1253,6 +1308,11 @@ def _float_maps(rgb8, r, p, zones, lut_lin):
     zm = zone_maps(zones, (sh, sw))
     ev = zm.pop('ev', np.zeros((sh, sw), np.float32))
     if r.get('face_ev'): ev = ev+face_map((sh, sw), r['face_ev'])
+    if r.get('regions') and r.get('seg'):
+        import regions as RG
+        zm['ev'] = ev
+        zm = RG.apply_maps(cv2.resize(rgb8, (sw, sh), interpolation=cv2.INTER_AREA), r, (sh, sw), zm)
+        ev = zm.pop('ev')
     zsh, zhl = zm.pop('shadows', None), zm.pop('highlights', None)
     gsh, ghl = float(r.get('shadows', 0)), float(r.get('highlights', 0))
     if abs(gsh) > 1e-3 or abs(ghl) > 1e-3 or zsh is not None or zhl is not None:
@@ -1350,6 +1410,9 @@ def with_adjust(r, adj, off=()):
         elif k == 'ev': r['ev'] = 0.0
         elif k == 'light': r['light'] = None
         elif k == 'face_ev': r['face_ev'] = None
+        elif k == 'regions': r['regions'] = None
+        elif k in ('contrast', 'sat'): r[k] = 0.0
+        elif k == 'curve': r['curve_sh'] = r['curve_hi'] = 0.0
         elif k == 'redeye': r['redeye'] = []
     if adj:
         for k, (lo, hi) in ADJ_LIMITS.items():

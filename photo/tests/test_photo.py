@@ -8,7 +8,7 @@ sys.path.insert(0, HERE)
 os.environ['AZART_LEARN'] = 'off'           # тести не читають і не пишуть справжню пам'ять прикладів
 import numpy as np, cv2
 from PIL import Image
-import enhance as E, learn as LN, perceive as PC, runner as R, azart_io as IO
+import enhance as E, learn as LN, perceive as PC, runner as R, azart_io as IO, regions as RG
 
 
 def scene(h=600, w=400, seed=1, gain=(1.0, 1.0, 1.0), k=1.0):
@@ -145,6 +145,80 @@ class Faces(unittest.TestCase):
         r = dict(temp=0.0, tint=0.0, ev=0.0, white=255.0, black=0.0, gamma=1.0)
         e = LN.dodge_ev(pr, r, 5.0)
         self.assertTrue(0.1 < e < 0.6)
+
+
+class Regions(unittest.TestCase):
+    """Зони кадру: обличчя, шкіра, одяг, фон і підзони."""
+    BOX = (0.35, 0.2, 0.3, 0.2)
+
+    def seg(self, img):
+        H, W = img.shape[:2]
+        per = np.zeros((H, W), np.float32)
+        per[int(0.15*H):, int(0.25*W):int(0.75*W)] = 1.0            # «людина» посередині
+        x, y, w, h = self.BOX
+        yy, xx = np.mgrid[int((y+h*0.3)*H):int((y+h*0.7)*H), int((x+w*0.3)*W):int((x+w*0.7)*W)]
+        return RG.info(img, [], [self.BOX], per, [(yy.ravel(), xx.ravel())])
+
+    def test_masks(self):
+        img = scene()
+        H, W = img.shape[:2]
+        x, y, w, h = self.BOX
+        img[int(y*H):int((y+h)*H), int(x*W):int((x+w)*W)] = (205, 150, 125)      # «шкіра» обличчя
+        img[int(0.7*H):int(0.8*H), int(0.3*W):int(0.38*W)] = (200, 146, 122)     # «рука»
+        sg = self.seg(img)
+        ms = RG.masks(img, sg)
+        self.assertEqual(set(ms), set(RG.KEYS))
+        tot = sum(ms.values())
+        self.assertLess(float(np.abs(tot-1).max()), 1e-3)
+        cy, cx = int((y+h/2)*H), int((x+w/2)*W)
+        self.assertGreater(ms['face'][cy, cx], 0.8)
+        self.assertGreater(ms['skin'][int(0.75*H), int(0.34*W)], 0.5)         # рука — шкіра
+        bgs = ms['bg']+ms['bg_hi']+ms['bg_sh']+ms['bg_col']
+        self.assertGreater(bgs[5, 5], 0.9)                                     # кут — фон
+        self.assertEqual(RG.overlay(img, sg).shape, img.shape)
+
+    def test_render_regions(self):
+        img = scene()
+        sg = self.seg(img)
+        r = dict(temp=0.0, tint=0.0, ev=0.0, white=255.0, black=0.0, gamma=1.0, seg=sg, regions={'bg': {'ev': 0.5}})
+        out = E.render(img, r).astype(np.float32)
+        H, W = img.shape[:2]
+        corner = (slice(int(0.85*H), H-5), slice(5, int(0.15*W)))           # фон без підзон (тут не світле й не темне)
+        mid = (slice(int(0.5*H), int(0.6*H)), slice(int(0.45*W), int(0.55*W)))   # людина
+        self.assertGreater(out[corner].mean()-img[corner].astype(np.float32).mean(), 4)
+        self.assertLess(abs(out[mid].mean()-img[mid].astype(np.float32).mean()), 1.5)
+
+    def test_region_resid(self):
+        img = scene()
+        sg = self.seg(img)
+        pr = LN.make_probe(img, None, [self.BOX], sg)
+        H, W = img.shape[:2]
+        bgm = cv2.GaussianBlur(1-cv2.resize(sg['person'].astype(np.float32)/255, (W, H)), (0, 0), 3)[..., None]
+        lin = E.s2l8(img)
+        ref = (E.l2s(lin*(1+0.5*bgm))*255+0.5).astype(np.uint8)               # світліший лише фон
+        d = LN.region_resid(pr, LN.resample(pr, ref)['px'])
+        self.assertGreater(d['rL_bg'], 1.0)
+        self.assertLess(d['rL_clothes'], d['rL_bg'])
+
+    def test_curve(self):
+        r = dict(black=0.0, white=255.0, gamma=1.0)
+        v = np.array([0.1, 0.3, 0.5, 0.9], np.float32)
+        up = E.levels(v.copy(), dict(r, curve_sh=0.2)); down = E.levels(v.copy(), dict(r, curve_hi=0.2))
+        self.assertTrue((up[:3] > v[:3]).all())
+        self.assertLess(down[3], v[3])
+        self.assertAlmostEqual(float(E.levels(np.array([0.0, 1.0], np.float32), dict(r, curve_sh=0.3, curve_hi=0.3))[1]), 1.0, 5)
+
+    def test_steer_curve_sat(self):
+        img = scene()
+        pr = LN.make_probe(img)
+        r = dict(temp=0.0, tint=0.0, ev=0.0, white=255.0, black=0.0, gamma=1.0)
+        m0 = LN.measure(LN.render_probe(pr, r))
+        tg = dict(p10=m0['p10']+6, p25=m0['p25']+4, p75=m0['p75']+1, p90=m0['p90'], C=m0['C']+4, mid=m0['mid']+2)
+        r2 = LN.steer(r, pr, tg)
+        m1 = LN.measure(LN.render_probe(pr, r2))
+        self.assertGreater(m1['p10'], m0['p10']+3)
+        self.assertGreater(m1['C'], m0['C']+2)
+        self.assertGreater(r2['sat'], 0)
 
 
 class Perceive(unittest.TestCase):
