@@ -22,11 +22,11 @@ import enhance as E
 VERSION = 1
 FRAME_N, SKIN_N = 5000, 1500      # скільки пікселів кадру й шкіри беремо для вимірювань
 # чого хотів фотограф: світлота й колір шкіри, глибина чорного, світлі місця, світлота кадру, колір кадру
-OUT_KEYS = ('skinL', 'skin_a', 'skin_b', 'lo', 'hi', 'mid', 'fa', 'fb')
+OUT_KEYS = ('skinL', 'skin_a', 'skin_b', 'lo', 'hi', 'mid', 'fa', 'fb', 'face_x')
 # ознаки кадру для пошуку схожих прикладів і їхній масштаб («наскільки відрізняються помітно»)
 FEAT_SCALE = dict(skinL=5.0, skin_a=4.0, skin_b=5.0, lo=10.0, hi=12.0, mid=6.0, fa=3.0, fb=4.0,
                   std=5.0, face_w=0.12, nf=1.0)
-LIMITS = dict(ev=0.8, temp=0.25, tint=0.25)
+LIMITS = dict(ev=0.8, temp=0.25, tint=0.25, white=45.0, black=20.0)
 
 FIT_SIDE = 420
 # що підбираємо, щоб відтворити готове фото (у тих самих одиницях, що й ручні поправки)
@@ -125,13 +125,18 @@ def fit_adjust(orig_s, ref_s, r, keys=FIT_KEYS):
 
 
 # ------------------------------------------------------------------ зонд: невелика вибірка пікселів кадру й шкіри
-def make_probe(sm, sidx=None, frame_n=FRAME_N, skin_n=SKIN_N):
+def make_probe(sm, sidx=None, boxes=None, frame_n=FRAME_N, skin_n=SKIN_N):
     """Невелика вибірка пікселів: рівна сітка по кадру і шкіра головних облич.
-    Зберігає й координати шкіри, щоб узяти ті самі точки на готовому фото фотографа."""
+    Зберігає й координати шкіри, щоб узяти ті самі точки на готовому фото фотографа,
+    і які точки сітки лежать на обличчях (щоб відрізнити правку облич від правки всього кадру)."""
     H, W = sm.shape[:2]
     step = max(1, int(np.sqrt(H*W/float(frame_n))))
     pr = dict(shape=(H, W), step=step, px=np.ascontiguousarray(sm[step//2::step, step//2::step].reshape(-1, 3)),
-              sy=None, sx=None, skin=None)
+              sy=None, sx=None, skin=None, onface=None, boxes=[tuple(b) for b in boxes or []])
+    if boxes:
+        gy, gx = np.mgrid[step//2:H:step, step//2:W:step]
+        m = E.ellipse_mask((H, W), list(boxes), grow=(1.0, 1.25), soft=(1.0, 1.01)) > 0.5
+        pr['onface'] = m[gy, gx].ravel()
     ok = [i for i in (sidx or []) if i is not None and len(i[0])]
     if ok:
         yy = np.concatenate([i[0] for i in ok]); xx = np.concatenate([i[1] for i in ok])
@@ -173,6 +178,46 @@ def measure(pr):
     return m
 
 
+def _curves(o, t, bins=32):
+    """Монотонні криві «оригінал → готове» для кожного каналу (медіани за кошиками)."""
+    xs = (np.arange(bins)+0.5)*256.0/bins
+    cs = []
+    for c in range(3):
+        q = np.minimum((o[:, c].astype(np.int32)*bins)//256, bins-1)
+        med = np.full(bins, np.nan)
+        for b in np.unique(q):
+            v = t[q == b, c]
+            if len(v) >= 4: med[b] = np.median(v)
+        ok = ~np.isnan(med)
+        if ok.sum() < 4: return None
+        y = np.interp(xs, xs[ok], med[ok])
+        cs.append(np.maximum.accumulate(y))
+    return xs, cs
+
+
+def face_local(pr, ref_px, ref_skin):
+    """Наскільки обличчя на готовому фото світліші (ΔL*), ніж дала б зміна всього кадру:
+    криві «оригінал → готове» будуються за пікселями поза обличчями й застосовуються до шкіри."""
+    if pr.get('skin') is None or ref_skin is None or pr.get('onface') is None: return None
+    out = ~pr['onface']
+    if out.sum() < 300: return None
+    cv = _curves(pr['px'][out], ref_px[out].astype(np.float32))
+    if cv is None: return None
+    xs, cs = cv
+    pred = np.stack([np.interp(pr['skin'][:, c].astype(np.float32), xs, cs[c]) for c in range(3)], 1)
+    lab = lambda a: float(E.labf(np.median(a.astype(np.float32), 0).reshape(1, 1, 3)/255.0)[0, 0, 0])
+    return lab(ref_skin)-lab(pred)
+
+
+def dodge_ev(pr, r, dL, cap=0.6):
+    """EV для облич, щоб шкіра стала світлішою на dL (L*) — лише обличчя, решта кадру як була."""
+    if pr.get('skin') is None: return 0.0
+    base = measure(render_probe(pr, r)).get('skinL')
+    if base is None: return 0.0
+    f = lambda e: measure(render_probe(dict(pr, px=pr['px'][:50]), dict(r, ev=r.get('ev', 0.0)+e)))['skinL']
+    return _bisect(f, 0.0, cap, base+dL, True, n=10)
+
+
 def render_probe(pr, r):
     """Зонд після глобальних поправок r (таблиці каналів, як у звичайній обробці)."""
     lut8 = E.channel_luts(r)[1]
@@ -197,6 +242,7 @@ def features(m0, r):
 # ------------------------------------------------------------------ приклади
 def example(feat, m_final, src, name='', folder='', extra=None):
     d = {k: round(m_final[k]-feat[k], 2) for k in OUT_KEYS if k in m_final and k in feat}
+    if m_final.get('face_x') is not None: d['face_x'] = round(m_final['face_x'], 2)     # в оригіналі 0
     e = dict(v=VERSION, src=src, name=name, folder=folder, t=round(time.time()), feat=feat, delta=d)
     if extra: e.update(extra)
     return e
@@ -258,6 +304,7 @@ def steer(r, pr, target, p=E.P):
     has_skin = 'skinL' in target and pr.get('skin') is not None
     ka, kb = ('skin_a', 'skin_b') if has_skin else ('fa', 'fb')
     t0, n0, ev0 = r['temp'], r['tint'], r.get('ev', 0.0)
+    w0, b0 = float(r.get('white', 255.0)), float(r.get('black', 0.0))
     for _ in range(2):
         # колір
         if ka in target and kb in target:
@@ -272,10 +319,12 @@ def steer(r, pr, target, p=E.P):
                 r['tint'] = float(np.clip(r['tint']+dn, n0-LIMITS['tint'], n0+LIMITS['tint']))
         # чорне
         if 'lo' in target:
-            r['black'] = _bisect(lambda b: meas(dict(r, black=b))['lo'], 0.0, 45.0, target['lo'], False)
-        # світлі місця
+            r['black'] = _bisect(lambda b: meas(dict(r, black=b))['lo'], 0.0, min(b0+LIMITS['black'], 45.0),
+                                 float(np.clip(target['lo'], 0.0, 60.0)), False)
+        # світлі місця (ціль понад 253 недосяжна без пересвіту — не женемося за нею)
         if 'hi' in target:
-            r['white'] = _bisect(lambda w: meas(dict(r, white=w))['hi'], 150.0, 255.0, target['hi'], False)
+            r['white'] = _bisect(lambda w: meas(dict(r, white=w))['hi'], max(150.0, w0-LIMITS['white']), 255.0,
+                                 float(np.clip(target['hi'], 120.0, 253.0)), False)
         # світлота: шкіра, а без облич — кадр
         key = 'skinL' if has_skin else 'mid'
         if key in target:
@@ -297,7 +346,9 @@ def guide(r, pr, feat, model, folder=None, min_conf=0.12, skip=None):
     target = {}
     for k, d in pred['delta'].items():
         if k in ma and k in feat: target[k] = ma[k]+c*(feat[k]+d-ma[k])
-    r2 = steer(r, pr, target)
+    if 'face_x' in pred['delta'] and pr.get('skin') is not None:
+        target['face_x'] = c*pred['delta']['face_x']
+    r2 = steer(r, pr, {k: v for k, v in target.items() if k != 'face_x'})
     info = dict(conf=round(c, 2), n=pred['n'], target={k: round(v, 1) for k, v in target.items()})
     return r2, info
 
@@ -439,13 +490,46 @@ def pair_example(r, ref8, name='', folder=''):
     if pr is None or feat is None: return None
     H, W = pr['shape']; h, w = ref8.shape[:2]
     if abs(W/H-w/h) > 0.02: return None              # обрізане чи інше фото — не пара
-    m1 = measure(resample(pr, ref8))
+    rp = resample(pr, ref8)
+    m1 = measure(rp)
+    # обличчя, освітлені окремо (виділенням): ця частина — не зміна всього кадру
+    fx = face_local(pr, rp['px'], rp.get('skin'))
+    if fx is not None and 'skinL' in m1:
+        fx = float(np.clip(fx, -6.0, 12.0))
+        if abs(fx) < 0.8: fx = 0.0
+        m1['skinL'] -= fx
+        m1['face_x'] = max(fx, 0.0)
     return example(feat, m1, 'pair', name, folder, dict(key='pair:%s/%s' % (folder, name)))
 
 
-def manual_example(r, final_r, key, name='', folder=''):
-    """Приклад із ручних поправок: що вийшло після повзунків фотографа. key — ключ фото."""
+def zone_face_x(pr, r_final, zones):
+    """Наскільки зони, намальовані в програмі, освітлюють саме обличчя (ΔL* шкіри),
+    порівняно з рештою кадру. 0 — зон на обличчях немає."""
+    if not zones or pr.get('sy') is None or pr.get('onface') is None: return 0.0
+    zm = E.zone_maps(zones, pr['shape'])
+    ev = zm.get('ev')
+    if ev is None: return 0.0
+    st = pr['step']
+    on = float(np.mean(ev[pr['sy'].astype(np.int32), pr['sx'].astype(np.int32)]))
+    grid = ev[st//2::st, st//2::st].ravel()[:len(pr['onface'])]
+    rest = grid[~pr['onface'][:len(grid)]]
+    d = on-(float(np.mean(rest)) if len(rest) else 0.0)
+    if d < 0.05: return 0.0
+    base = measure(render_probe(dict(pr, px=pr['px'][:50]), r_final)).get('skinL')
+    up = measure(render_probe(dict(pr, px=pr['px'][:50]), dict(r_final, ev=r_final.get('ev', 0.0)+d))).get('skinL')
+    return 0.0 if base is None or up is None else max(up-base, 0.0)
+
+
+def manual_example(r, final_r, key, name='', folder='', zones=None, own=True):
+    """Приклад із ручних поправок: що вийшло після повзунків фотографа (own — повзунки всього
+    кадру рухали) і чи освітлював він обличчя зонами. key — ключ фото."""
     pr = r.get('probe'); feat = r.get('feat')
     if pr is None or feat is None: return None
     m1 = measure(render_probe(pr, final_r))
+    fx = zone_face_x(pr, final_r, zones)
+    if not own:
+        # лише зони: про загальну обробку цей приклад нічого не каже
+        if fx < 0.8: return None
+        m1 = {}
+    if pr.get('skin') is not None and (fx >= 0.8 or own): m1['face_x'] = round(fx if fx >= 0.8 else 0.0, 2)
     return example(feat, m1, 'manual', name, folder, dict(key=key))

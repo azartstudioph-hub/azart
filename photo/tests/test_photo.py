@@ -90,6 +90,63 @@ class Learn(unittest.TestCase):
         self.assertFalse(LN.same_frame(a, np.ascontiguousarray(np.rot90(a))))
 
 
+class Faces(unittest.TestCase):
+    """«Обличчя окремо»: фотограф виділяє обличчя й освітлює лише їх."""
+    BOX = (0.35, 0.3, 0.3, 0.2)            # x, y, w, h — частки кадру
+
+    def probe(self, img):
+        H, W = img.shape[:2]
+        x, y, w, h = self.BOX
+        yy, xx = np.mgrid[int((y+h*0.3)*H):int((y+h*0.7)*H), int((x+w*0.3)*W):int((x+w*0.7)*W)]
+        return LN.make_probe(img, [(yy.ravel(), xx.ravel())], [self.BOX])
+
+    def test_render_face_ev(self):
+        img = scene()
+        r = dict(temp=0.0, tint=0.0, ev=0.0, white=255.0, black=0.0, gamma=1.0, face_ev=[self.BOX+(0.5,)])
+        out = E.render(img, r).astype(np.float32)
+        H, W = img.shape[:2]
+        x, y, w, h = self.BOX
+        cy, cx = int((y+h/2.2)*H), int((x+w/2)*W)
+        self.assertGreater(out[cy, cx].mean(), img[cy, cx].astype(np.float32).mean()+15)
+        self.assertLess(np.abs(out[5:30, 5:30]-img[5:30, 5:30]).max(), 2)      # далеко від обличчя — без змін
+
+    def test_face_local(self):
+        img = scene()
+        pr = self.probe(img)
+        H, W = img.shape[:2]
+        x, y, w, h = self.BOX
+        face = np.zeros((H, W), np.float32)
+        face[int(y*H):int((y+h)*H), int(x*W):int((x+w)*W)] = 1
+        face = cv2.GaussianBlur(face, (0, 0), 5)[..., None]
+        lin = E.s2l8(img)
+        dodged = (E.l2s(lin*(1+0.6*face))*255+0.5).astype(np.uint8)        # лише обличчя світліше
+        glob = (E.l2s(lin*1.6)*255+0.5).astype(np.uint8)                    # увесь кадр світліший
+        fx_d = LN.face_local(pr, LN.resample(pr, dodged)['px'], LN.resample(pr, dodged)['skin'])
+        fx_g = LN.face_local(pr, LN.resample(pr, glob)['px'], LN.resample(pr, glob)['skin'])
+        self.assertGreater(fx_d, 4.0)
+        self.assertLess(abs(fx_g), 1.5)
+
+    def test_zone_on_face(self):
+        img = scene()
+        pr = self.probe(img)
+        r = dict(temp=0.0, tint=0.0, ev=0.0, white=255.0, black=0.0, gamma=1.0)
+        x, y, w, h = self.BOX
+        oval = dict(shape='ellipse', x=x, y=y, w=w, h=h, feather=0.3, ev=0.5)
+        big = dict(shape='rect', x=0, y=0, w=1, h=1, feather=0.0, ev=0.5)
+        self.assertGreater(LN.zone_face_x(pr, r, [oval]), 3.0)
+        self.assertEqual(LN.zone_face_x(pr, r, [big]), 0.0)                  # зона на весь кадр — не обличчя
+        e = LN.manual_example(dict(probe=pr, feat=LN.features(LN.measure(pr), dict(boxes=[self.BOX]))), r, 'k',
+                              zones=[oval], own=False)
+        self.assertEqual(set(e['delta']), {'face_x'})
+
+    def test_dodge_ev(self):
+        img = scene()
+        pr = self.probe(img)
+        r = dict(temp=0.0, tint=0.0, ev=0.0, white=255.0, black=0.0, gamma=1.0)
+        e = LN.dodge_ev(pr, r, 5.0)
+        self.assertTrue(0.1 < e < 0.6)
+
+
 class Perceive(unittest.TestCase):
     def test_colored_light(self):
         neutral = PC.committee(E.s2l8(scene()))
@@ -139,10 +196,12 @@ class Analyze(unittest.TestCase):
             p = os.path.join(d, 'a.jpg')
             Image.fromarray(scene()).save(p, quality=92)
             rgb, _ = IO.load(p)
-            fz = dict(temp=0.05, tint=-0.02, ev=0.3, white=230.0, black=4.0)
+            fz = dict(temp=0.05, tint=-0.02, ev=0.3, white=230.0, black=4.0, face_ev=[[0.3, 0.3, 0.2, 0.2, 0.25]])
             r = R.analyze_for(rgb, p, adjust={'ev': 0.1}, freeze=fz)
             self.assertTrue(r.get('frozen'))
             self.assertEqual(r['ev'], 0.3); self.assertEqual(r['white'], 230.0)
+            self.assertEqual(r['face_ev'], [(0.3, 0.3, 0.2, 0.2, 0.25)])
+            self.assertEqual(R.freeze_of(dict(r, face_ev=[(0.1, 0.1, 0.1, 0.1, 0.2)]))['face_ev'], [[0.1, 0.1, 0.1, 0.1, 0.2]])
             r = R.analyze_for(rgb, p, adjust={}, freeze=fz)          # без поправок заморожене не діє
             self.assertFalse(r.get('frozen'))
             self.assertTrue(R.own_adjust({'temp': 0.01})); self.assertFalse(R.own_adjust({'hsl_red_s': 0.3}))

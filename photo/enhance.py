@@ -42,21 +42,23 @@ P = dict(
     white_margin=3.0,    # біла точка трохи правіше від кінця гістограми
     white_gain_min=1.05,   # менше розтягування не варте обробки
     white_floor=150.0,   # не розтягувати більш ніж у 1,7 раза
-    white_k=0.8, white_gain_max=1.7,   # частка розтягування (у логарифмах) і його межа
+    white_k=1.0, white_gain_max=1.7,   # частка розтягування (у логарифмах) і його межа
     black_pct=0.1, black_k=0.62, black_min=6.0, black_cap=12.0,
     # --- обличчя: світлота шкіри L* ---
-    face_lift=66.0, face_lift_to=70.0,  # найсвітліше з головних облич темніше — додаємо експозицію
+    face_lift=73.0, face_lift_to=76.0,  # найсвітліше з головних облич темніше — додаємо експозицію
     ev_cap=0.4, main_face=0.6,       # не більше +0.4 EV; головні обличчя — не менші за 0.6 від найбільшого
     ev_fw=(0.0, 0.0), ev_small=1.0,  # дрібні обличчя (загальний план): експозиція слабша, до ev_small
     face_very_dark=45.0, ev_cap_dark=0.85,             # дуже темні обличчя — межа експозиції більша
     face_dark=80.0, face_dark_to=77.0, ev_min=-0.4,    # надто світлі обличчя — притемнюємо
+    # --- обличчя окремо (як виділена зона з розтушуванням): ΔL* шкіри ---
+    dodge_from=64.0, dodge_to=72.0, dodge_max=6.0, dodge_min=1.0, dodge_cap=0.6,
     # --- сильне кольорове світло: методи оцінки згодні, а світло далеко від білого ---
     cl_blue=0.6, cl_warm=1.0, cl_green=0.6, blur_thr=0.15,
     face_hi=81.0,                    # світліші біла точка не робить
     # --- баланс білого: зсуви в одиницях a*, b* ---
     w_target=(0.5, 1.0),             # природний білий: ледь теплий
     w_box=((-2.0, 4.0), (-6.5, 4.0)),  # у цих межах білий виглядає білим
-    s_target=(12.0, 24.0),           # шкіра, як її робить фотограф (тепла)
+    s_target=(12.0, 26.0),           # шкіра, як її робить фотограф (тепла)
     s_box=((8.0, 21.0), (13.0, 25.0)), s_tol=2.5,
     wb_soft=1.5, wb_reg=0.3, wb_dead=2.0, wb_cap=14.0, wb_steps=8, wb_min=2.0, s_w_in=0.15, s_w_out=0.4,
     w_frac0=0.02, w_frac=0.03, donor_w=0.5, inherit_max=0.2, series_dead=0.03,
@@ -81,9 +83,10 @@ P = dict(
 )
 
 # назви автоматичних значень, які можна вимкнути
-AUTO_KEYS = ('white', 'black', 'ev', 'gamma', 'temp', 'tint', 'whites', 'whites_hi', 'guard', 'light', 'redeye', 'learned')
+AUTO_KEYS = ('white', 'black', 'ev', 'gamma', 'temp', 'tint', 'whites', 'whites_hi', 'guard', 'light', 'face_ev', 'redeye',
+             'learned')
 # без чого фото вважається «не потребує обробки»: сама лише чорна точка — не привід
-MAJOR = ('white', 'ev', 'gamma', 'temp', 'tint', 'whites', 'whites_hi', 'guard', 'light', 'redeye')
+MAJOR = ('white', 'ev', 'gamma', 'temp', 'tint', 'whites', 'whites_hi', 'guard', 'light', 'face_ev', 'redeye')
 
 # ------------------------------------------------------------------ базові функції
 def s2l(x): return np.where(x <= 0.04045, x/12.92, ((x+0.055)/1.055)**2.4).astype(np.float32)
@@ -338,6 +341,25 @@ def light_map(shape, light, y0=0, full_h=None):
     xx = (np.arange(w, dtype=np.float32)+0.5)/w-0.5
     yy = (np.arange(y0, y0+h, dtype=np.float32)+0.5)/H-0.5
     return np.maximum(light['x']*xx[None, :]+light['y']*yy[:, None]-float(light.get('c', 0.0)), 0)
+
+
+FACE_DODGE = dict(grow=(0.66, 0.82), soft=(0.5, 1.15))   # овал з м'яким краєм, як виділення з розтушуванням
+
+
+def face_map(shape, face_ev):
+    """Карта EV «обличчя окремо»: м'які овали на обличчях, кожен зі своєю силою.
+    face_ev — [(x, y, w, h, ev)] у частках кадру."""
+    hs, ws = shape
+    out = np.zeros(shape, np.float32)
+    if not face_ev: return out
+    yy, xx = np.mgrid[0:hs, 0:ws].astype(np.float32)
+    g, so = FACE_DODGE['grow'], FACE_DODGE['soft']
+    for x, y, w, h, ev in face_ev:
+        cx, cy = (x+w/2)*ws, (y+h/2.2)*hs
+        rx, ry = max(w*g[0]*ws, 1.5), max(h*g[1]*hs, 1.5)
+        d = np.sqrt(((xx-cx)/rx)**2+((yy-cy)/ry)**2)
+        out = np.maximum(out, float(ev)*(1-ss(d, *so)))
+    return out
 
 
 # ------------------------------------------------------------------ маски зон
@@ -721,7 +743,8 @@ def analyze(rgb8, p=P, off=(), wb=None, taken=None, learn=None, folder=None, sel
         big = max(f['sbox'][2] for f in faces)
         main_idx = [idx for f, idx in zip(faces, sidx) if idx is not None and f['sbox'][2] >= p['main_face']*big]
     else: main_idx = None
-    pr = LN.make_probe(sm, main_idx)
+    main_boxes = [b for f, b in zip(faces, boxes) if f['sbox'][2] >= p['main_face']*big] if boxes else []
+    pr = LN.make_probe(sm, main_idx, main_boxes)
     r['probe'] = pr
     r['feat'] = LN.features(LN.measure(pr), r)
     com = PC.committee(s2l(small_for_mask(sm.astype(np.float32)/255.0, dict(p, mask_side=360))))
@@ -844,6 +867,18 @@ def analyze(rgb8, p=P, off=(), wb=None, taken=None, learn=None, folder=None, sel
             for k in ('white', 'black', 'ev'):
                 if k not in off: r[k] = r2[k]
             r['learned'] = linfo
+    # 4в) обличчя окремо: фотограф виділяє обличчя й освітлює лише їх, а не весь кадр
+    if main_boxes and 'face_ev' not in off:
+        fx = (r.get('learned') or {}).get('target', {}).get('face_x')
+        if fx is None:
+            # без прикладів: якщо після загальної експозиції (вона обмежена) обличчя ще темні —
+            # решту додаємо лише обличчям
+            m = LN.measure(LN.render_probe(pr, r))
+            if m.get('skinL') is not None and m['skinL'] < p['dodge_from']:
+                fx = min(p['dodge_to']-m['skinL'], p['dodge_max'])
+        if fx is not None and fx >= p['dodge_min']:
+            e = LN.dodge_ev(pr, r, fx, p['dodge_cap'])
+            if e >= 0.05: r['face_ev'] = [tuple(b)+(round(e, 2),) for b in main_boxes]
     if r['ev']: pre = _pre_small(sm, r)
     out = _tone_small(sm, r, pre)
     if allidx is not None: r['skinL_out'] = round(skin_L_of(out, allidx), 1)
@@ -915,6 +950,7 @@ def changes_of(r, p=P):
     if r.get('whites_hi'): ch.append('whites_hi')
     if r.get('guard'): ch.append('guard')
     if r.get('light'): ch.append('light')
+    if r.get('face_ev'): ch.append('face_ev')
     if r.get('redeye'): ch.append('redeye')
     if r.get('learned'): ch.append('learned')
     return ch
@@ -1137,7 +1173,7 @@ def apply_hsl(srgb, hsl):
 # ------------------------------------------------------------------ відтворення
 def _manual_float(r, zones):
     zones = [z for z in zones or [] if z.get('shape') != 'eye']
-    return bool(r.get('light') or zones or r.get('hsl') or abs(r.get('shadows', 0)) > 1e-3
+    return bool(r.get('light') or r.get('face_ev') or zones or r.get('hsl') or abs(r.get('shadows', 0)) > 1e-3
                 or abs(r.get('highlights', 0)) > 1e-3 or abs(r.get('sat', 0)) > 1e-3)
 
 
@@ -1216,6 +1252,7 @@ def _float_maps(rgb8, r, p, zones, lut_lin):
     sw, sh = max(int(W*p['map_scale']), 48), max(int(H*p['map_scale']), 48)
     zm = zone_maps(zones, (sh, sw))
     ev = zm.pop('ev', np.zeros((sh, sw), np.float32))
+    if r.get('face_ev'): ev = ev+face_map((sh, sw), r['face_ev'])
     zsh, zhl = zm.pop('shadows', None), zm.pop('highlights', None)
     gsh, ghl = float(r.get('shadows', 0)), float(r.get('highlights', 0))
     if abs(gsh) > 1e-3 or abs(ghl) > 1e-3 or zsh is not None or zhl is not None:
@@ -1312,6 +1349,7 @@ def with_adjust(r, adj, off=()):
         elif k in ('whites', 'whites_hi', 'guard'): r[k] = 0.0
         elif k == 'ev': r['ev'] = 0.0
         elif k == 'light': r['light'] = None
+        elif k == 'face_ev': r['face_ev'] = None
         elif k == 'redeye': r['redeye'] = []
     if adj:
         for k, (lo, hi) in ADJ_LIMITS.items():

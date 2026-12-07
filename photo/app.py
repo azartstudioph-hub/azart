@@ -123,7 +123,10 @@ def mapper_for(n):
 
 def freeze_dict(fz):
     if not isinstance(fz, dict): return None
-    try: return {k: float(fz[k]) for k in R.FREEZE_KEYS if k in fz} or None
+    try:
+        out = {k: float(fz[k]) for k in R.FREEZE_KEYS if k in fz and k != 'face_ev'}
+        if fz.get('face_ev'): out['face_ev'] = [[float(v) for v in b][:5] for b in fz['face_ev'] if len(b) == 5]
+        return out or None
     except (TypeError, ValueError): return None
 
 
@@ -133,7 +136,7 @@ def key_from(s, wb):
     own = R.own_adjust(s.get('adjust'))
     fz = s.get('freeze') if own else None
     return (int(s.get('rotate') or 0), tuple(sorted(s.get('off') or ())), None if wb is None else tuple(wb),
-            crop_key(s.get('crop')), own, None if not fz else tuple(sorted(fz.items())),
+            crop_key(s.get('crop')), own, None if not fz else json.dumps(fz, sort_keys=True),
             None if own else LN.stamp())
 
 
@@ -339,7 +342,7 @@ def on_adjust(f):
             inf = STATE['info'].get(f)
             r = inf['r'] if inf else None
             if r and r.get('learned') and 'error' not in r:
-                s['freeze'] = {k: float(r[k]) for k in R.FREEZE_KEYS if r.get(k) is not None}
+                s['freeze'] = R.freeze_of(r)
     else:
         s['freeze'] = None
     LOGQ[f] = time.time()
@@ -351,16 +354,18 @@ def log_manual(f):
         if f not in STATE['settings']: return
         s = st_of(f)
         own = R.own_adjust(s.get('adjust'))
+        zones = [z for z in s.get('zones') or [] if z.get('shape') != 'eye']
         key = R.learn_key(f)
         ex = None
-        if own:
+        if own or zones:
             r = analysis(f)
             if 'error' in r or r.get('mark'): return
             final = E.with_adjust(r, s.get('adjust'), s.get('off'))
-            ex = LN.manual_example(r, final, key, os.path.basename(f), os.path.dirname(os.path.abspath(f)))
-    if own and ex:
+            ex = LN.manual_example(r, final, key, os.path.basename(f), os.path.dirname(os.path.abspath(f)),
+                                   zones=zones, own=own)
+    if ex:
         if LN.flag('log'): LN.add([ex])
-    elif not own:
+    else:
         LN.remove(lambda e: e.get('key') == key)
 
 
@@ -590,6 +595,7 @@ class H(BaseHTTPRequestHandler):
                     for k in ('zones', 'adjust', 'rotate'):
                         if k in data: s[k] = data[k]
                     if 'adjust' in data and dict(s.get('adjust') or {}) != was: on_adjust(f)
+                    elif 'zones' in data: LOGQ[f] = time.time()        # зони на обличчях — теж приклад
                     if 'crop' in data: s['crop'] = crop_dict(data['crop'])
                     if 'off' in data: s['off'] = [k for k in data['off'] if k in E.AUTO_KEYS]
                     if data.get('mode') in ('auto', 'force', 'skip'): s['mode'] = data['mode']
