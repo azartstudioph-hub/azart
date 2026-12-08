@@ -47,7 +47,7 @@ const MIME = {
 
 function start({ port = 8080, latency = 0, withSeed = true, quiet = false, gasOptions = {}, payments = 'off' } = {}) {
   const liqpay = createMockLiqpay();
-  const gas = createGas({ fetch: liqpay.fetch, ...gasOptions });
+  const gas = createGas({ fetch: (url, o) => (drive.isDriveApi(url) ? drive.ownerFetch(url, o) : liqpay.fetch(url, o)), ...gasOptions });
   liqpay.attach(gas);
   const seeded = withSeed ? seed(gas) : (gas.props.ADMIN_PASSWORD = 'admin', gas.run('setup'), null);
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -79,6 +79,13 @@ function start({ port = 8080, latency = 0, withSeed = true, quiet = false, gasOp
         }
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         return res.end(gas.ctx.doGet({}).getContent());
+      }
+
+      const media = /^\/drive\/v3\/files\/([^/]+)$/.exec(url.pathname);
+      if (media && url.searchParams.get('alt') === 'media') {
+        const r = drive.media(decodeURIComponent(media[1]), url);
+        res.writeHead(r.status, { 'Content-Type': r.type || 'text/plain', 'Access-Control-Allow-Origin': '*' });
+        return res.end(r.body);
       }
 
       if (url.pathname === '/drive/v3/files') {

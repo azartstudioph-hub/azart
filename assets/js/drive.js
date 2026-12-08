@@ -64,18 +64,43 @@ export async function getGroups(folderId, { fresh = false } = {}) {
   return v;
 }
 
-/** Фото в папці. Повертає [{id, name, thumbnailLink, width, height}] у природному порядку імен. */
+/** Фото в папці. Повертає [{id, name, thumbnailLink, width, height, size}] у природному порядку імен. */
 export async function getPhotos(folderId) {
   checkFolder(folderId);
   const q = `'${folderId}' in parents and mimeType contains 'image/' and trashed=false`;
-  const files = await listAll(q, 'id,name,thumbnailLink,imageMediaMetadata(width,height)');
+  const files = await listAll(q, 'id,name,size,thumbnailLink,imageMediaMetadata(width,height)');
   const list = files.map((f) => ({
     id: f.id, name: f.name, thumbnailLink: f.thumbnailLink || '',
     width: f.imageMediaMetadata ? f.imageMediaMetadata.width : 0,
-    height: f.imageMediaMetadata ? f.imageMediaMetadata.height : 0
+    height: f.imageMediaMetadata ? f.imageMediaMetadata.height : 0,
+    size: Number(f.size) || 0
   }));
   list.sort((a, b) => naturalCompare(a.name, b.name));
   return list;
+}
+
+/**
+ * Фото клієнта: у папці та в її підпапках (сортувальник кладе «друк + електронні» у
+ * «Друк + електронне фото 10x15»). Те саме фото з кількох підпапок — один раз; копії для друку
+ * кількох примірників (IMG_1_2.JPG поряд з IMG_1.JPG) пропускаються.
+ */
+export async function getPhotosDeep(folderId) {
+  const [own, subs] = await Promise.all([getPhotos(folderId), getGroups(folderId, { fresh: true })]);
+  const nested = await Promise.all(subs.map((f) => getPhotos(f.id)));
+  return uniquePhotos(own.concat(...nested));
+}
+
+export function uniquePhotos(list) {
+  const by = new Map();
+  for (const p of list) { const k = p.name.toLowerCase(); if (!by.has(k)) by.set(k, p); }
+  const out = [];
+  for (const [k, p] of by) {
+    const m = /^(.*)_\d{1,2}(\.[^.]+)$/.exec(k);
+    if (m && by.has(m[1] + m[2])) continue;
+    out.push(p);
+  }
+  out.sort((a, b) => naturalCompare(a.name, b.name));
+  return out;
 }
 
 /** Мініатюра потрібного розміру (ширина в пікселях). */
@@ -89,4 +114,22 @@ export function thumbUrl(photo, size = 800) {
 /** Запасний варіант, якщо thumbnailLink не завантажився. */
 export function fallbackThumbUrl(photo, size = 800) {
   return `https://drive.google.com/thumbnail?id=${encodeURIComponent(photo.id)}&sz=w${size}`;
+}
+
+/** Повний файл через Drive API (для завантаження з браузера; папка має бути відкрита за посиланням). */
+export function mediaUrl(id) {
+  const u = new URL(`${CONFIG.DRIVE_API_BASE}/${encodeURIComponent(id)}`, location.href);
+  u.searchParams.set('alt', 'media');
+  u.searchParams.set('key', CONFIG.DRIVE_API_KEY);
+  u.searchParams.set('supportsAllDrives', 'true');
+  return u.toString();
+}
+
+/** Завантаження файлу самим Google Диском (запасний шлях, якщо браузер не отримав файл напряму). */
+export function driveDownloadUrl(id) {
+  return `https://drive.google.com/uc?export=download&id=${encodeURIComponent(id)}`;
+}
+
+export function folderUrl(id) {
+  return `https://drive.google.com/drive/folders/${encodeURIComponent(id)}`;
 }

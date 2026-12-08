@@ -12,6 +12,7 @@ import { openPricesModal } from '../admin/prices-modal.js';
 import { openSettingsModal } from '../admin/settings-modal.js';
 import { openUsersModal } from '../admin/users-modal.js';
 import { openNotifyModal } from '../admin/notify-modal.js';
+import { openDeliveryModal } from '../admin/delivery-modal.js';
 import { photoAppButton } from '../admin/photo-app.js';
 
 mountLayout({ active: null, account: false });
@@ -82,8 +83,10 @@ function dashboard(data) {
   function card(album) {
     const openBtn = h('button', { class: 'btn btn-primary adm-open', type: 'button' }, t('common.open'));
     openBtn.addEventListener('click', () => openAlbum(album, openBtn));
-    const editBtn = h('button', { class: 'adm-ib', type: 'button', title: t('admin.edit'), 'aria-label': t('admin.edit') }, icon('gear', 20));
+    const editBtn = h('button', { class: 'adm-ib adm-ib-edit', type: 'button', title: t('admin.edit'), 'aria-label': t('admin.edit') }, icon('gear', 20));
     const delBtn = h('button', { class: 'adm-ib adm-ib-del', type: 'button', title: t('admin.delete'), 'aria-label': t('admin.delete') }, icon('trash', 20));
+    const photosBtn = h('button', { class: 'adm-ib adm-ib-photos', type: 'button', title: t('dlv.button'), 'aria-label': t('dlv.button') }, icon('image', 20));
+    photosBtn.addEventListener('click', () => openDeliveryModal(album));
     editBtn.addEventListener('click', async () => {
       const saved = await openBlankModal({ album, prices });
       if (saved) {
@@ -115,7 +118,7 @@ function dashboard(data) {
       deadlineLine(album),
       h('div', { class: 'adm-count' }, String(album.orderCount)),
       h('div', { class: 'adm-count-label' }, plural('admin.orderWord', album.orderCount)),
-      h('div', { class: 'adm-actions' }, openBtn, editBtn, delBtn));
+      h('div', { class: 'adm-actions' }, openBtn, photosBtn, editBtn, delBtn));
   }
 
   function paintGrid() {

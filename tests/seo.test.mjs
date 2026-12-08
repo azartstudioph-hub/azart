@@ -8,7 +8,7 @@ const read = (f) => fs.readFileSync(new URL('../' + f, import.meta.url), 'utf8')
 const PUBLIC = ['index.html', 'prices.html', 'orders.html', 'contacts.html', 'oferta.html', 'payment.html', 'returns.html', 'privacy.html'];
 // тут імена батьків, фото дітей, замовлення, вхід і адмінка — Google їх не показує
 const PRIVATE = ['gallery.html', 'form.html', 'album-orders.html', 'order.html', 'groups.html', 'blanks.html', 'print.html',
-  'admin.html', 'import.html', 'login.html', 'cabinet.html', 'settings.html', '404.html'];
+  'admin.html', 'import.html', 'login.html', 'cabinet.html', 'settings.html', 'photos.html', '404.html'];
 
 test('публічні сторінки: дозволено індексувати, є опис із «Вінниця» і canonical', () => {
   for (const f of PUBLIC) {

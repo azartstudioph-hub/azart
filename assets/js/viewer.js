@@ -10,7 +10,7 @@ import { thumbUrl, fallbackThumbUrl } from './drive.js';
 const MAX_SCALE = 5;
 const EASE = 'transform .3s cubic-bezier(.22,.8,.24,1)';
 
-export function openViewer({ photos, index = 0, selected = [], selectable = false, onToggle, onClose } = {}) {
+export function openViewer({ photos, index = 0, selected = [], selectable = false, onToggle, onClose, onDownload } = {}) {
   if (!Array.isArray(photos) || !photos.length) return null;
 
   const prevFocus = document.activeElement;
@@ -35,12 +35,17 @@ export function openViewer({ photos, index = 0, selected = [], selectable = fals
       h('span', { class: 'pv-ring' }, icon('checkBold', 15)), pickText)
     : null;
   const status = h('div', { class: 'pv-status', role: 'status' }, t('viewer.loading'));
+  // завантажити поточне фото (сторінка електронних фото)
+  const dlBtn = onDownload
+    ? h('button', { class: 'pv-ib pv-dl', type: 'button', 'aria-label': t('viewer.download'), title: t('viewer.download') }, icon('download', 22))
+    : null;
+  if (dlBtn) dlBtn.addEventListener('click', (e) => { e.stopPropagation(); onDownload(photos[idx], dlBtn); });
 
   const root = h('div', {
     class: 'pv', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('form.openPhoto'), tabindex: '-1'
   },
   bg, viewer,
-  h('div', { class: 'pv-top' }, h('div', { class: 'pv-meta' }, nameEl, countEl), closeBtn),
+  h('div', { class: 'pv-top' }, h('div', { class: 'pv-meta' }, nameEl, countEl), dlBtn, closeBtn),
   prevBtn, nextBtn,
   pickBtn ? h('div', { class: 'pv-bottom' }, pickBtn) : null,
   status);
