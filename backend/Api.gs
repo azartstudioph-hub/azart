@@ -116,7 +116,11 @@ function routes_() { return {
   getSettings:      { fn: apiGetSettings_, admin: true },
   adminListUsers:   { fn: apiAdminListUsers_, admin: true },
   adminResetUserPassword: { fn: apiAdminResetUserPassword_, admin: true },
-  saveSettings:     { fn: apiSaveSettings_, admin: true }
+  saveSettings:     { fn: apiSaveSettings_, admin: true },
+  deliveryScan:     { fn: apiDeliveryScan_, admin: true },
+  deliverySend:     { fn: apiDeliverySend_, admin: true },
+  deliveryRevoke:   { fn: apiDeliveryRevoke_, admin: true },
+  deliveryGet:      { fn: apiDeliveryGet_ }
 }; }
 
 // ---------------------------------------------------------------
@@ -519,6 +523,7 @@ function apiGetOrder_(req) {
     withPaid_(summary, order);
     summary.payMethod = order.payMethod || '';
     summary.payments = paymentsInfo_(order);
+    summary.photosLink = orderPhotosLink_(order.id);
   }
   return {
     order: summary,

@@ -72,7 +72,8 @@ var SHEETS = {
   USERS: 'Users',
   NOTIFS: 'Notifications',
   PUSH: 'PushSubs',
-  BROADCASTS: 'Broadcasts'
+  BROADCASTS: 'Broadcasts',
+  DELIVERIES: 'Deliveries'
 };
 
 /**
@@ -129,6 +130,13 @@ SCHEMAS[SHEETS.NOTIFS] = [
 // Підписки на push від браузера (по одній на пристрій)
 SCHEMAS[SHEETS.PUSH] = [
   ['id', 's'], ['userId', 's'], ['endpoint', 's'], ['p256dh', 's'], ['auth', 's'], ['createdAt', 's'], ['ua', 's']
+];
+// Видача електронних фото (Photos.gs): рядок на кожне замовлення. token — секрет особистого посилання;
+// status — 'sent' (діє) або 'revoked' (відкликано); opens — скільки разів відкривали сторінку.
+SCHEMAS[SHEETS.DELIVERIES] = [
+  ['id', 's'], ['token', 's'], ['albumId', 's'], ['orderId', 's'], ['userId', 's'], ['clientName', 's'],
+  ['groupName', 's'], ['folderId', 's'], ['folderName', 's'], ['count', 'n'], ['createdAt', 's'],
+  ['sentAt', 's'], ['notified', 'n'], ['openedAt', 's'], ['opens', 'n'], ['status', 's']
 ];
 SCHEMAS[SHEETS.GROUP_PHOTOS] = [
   ['id', 's'], ['kindergarten', 's'], ['groupKey', 's'],

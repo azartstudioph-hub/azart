@@ -185,6 +185,19 @@ function createGas(opts = {}) {
   });
 
   const triggers = [];
+  // DriveApp поверх імітації Google Диска (dev/mock-drive.js), якщо її передано як opts.driveNodes
+  const NODE_FOLDER = 'application/vnd.google-apps.folder';
+  const iter = (arr) => { let i = 0; return { hasNext: () => i < arr.length, next: () => arr[i++] }; };
+  function nodeItem(n) {
+    const kids = (folder) => [...opts.driveNodes.values()].filter((x) => x.parent === n.id && (x.mimeType === NODE_FOLDER) === folder).map(nodeItem);
+    return {
+      getId: () => n.id, getName: () => n.name, getMimeType: () => n.mimeType, isTrashed: () => false,
+      getFolders: () => iter(kids(true)), getFiles: () => iter(kids(false)),
+      getSharingAccess: () => (n.shared ? 'ANYONE_WITH_LINK' : 'PRIVATE'),
+      setSharing: (access) => { n.shared = access === 'ANYONE_WITH_LINK' || access === 'ANYONE'; }
+    };
+  }
+
   function urlFetch(url, o) {
     if (url.startsWith(TOKENINFO)) return devTokenInfo(decodeURIComponent(url.slice(TOKENINFO.length)), clock.t);
     return opts.fetch ? opts.fetch(url, o || {}) : (() => { throw new Error('UrlFetchApp not stubbed: ' + url); })();
@@ -217,7 +230,7 @@ function createGas(opts = {}) {
       createTextOutput: (s) => { const o = { getContent: () => s, getMimeType: () => o.mt, setMimeType(m) { o.mt = m; return o; } }; return o; }
     },
     DriveApp: {
-      Access: { ANYONE_WITH_LINK: 'ANYONE_WITH_LINK' }, Permission: { VIEW: 'VIEW' },
+      Access: { ANYONE_WITH_LINK: 'ANYONE_WITH_LINK', ANYONE: 'ANYONE', PRIVATE: 'PRIVATE' }, Permission: { VIEW: 'VIEW', NONE: 'NONE' },
       createFolder: (name) => {
         const id = 'folder_' + crypto.randomBytes(5).toString('hex');
         const f = { id, name, getId: () => id, getName: () => name, getUrl: () => 'https://drive.google.com/drive/folders/' + id, setSharing() {},
@@ -228,10 +241,23 @@ function createGas(opts = {}) {
           } };
         driveFiles.set(id, f); return f;
       },
-      getFolderById: (id) => { const f = driveFiles.get(id); if (!f || !f.createFile) throw new Error('No folder ' + id); return f; },
-      getFileById: (id) => { const f = driveFiles.get(id); if (!f) throw new Error('No file ' + id); return f; }
+      getFolderById: (id) => {
+        const f = driveFiles.get(id);
+        if (f && f.createFile) return f;
+        const n = opts.driveNodes && opts.driveNodes.get(id);
+        if (n && n.mimeType === NODE_FOLDER) return nodeItem(n);
+        throw new Error('No folder ' + id);
+      },
+      getFileById: (id) => {
+        const f = driveFiles.get(id);
+        if (f) return f;
+        const n = opts.driveNodes && opts.driveNodes.get(id);
+        if (n) return nodeItem(n);
+        throw new Error('No file ' + id);
+      }
     },
     ScriptApp: {
+      getOAuthToken: () => 'dev-oauth-token',
       getService: () => ({ getUrl: () => opts.serviceUrl || 'https://script.google.com/macros/s/DEV/exec' }),
       getProjectTriggers: () => triggers.slice(),
       deleteTrigger: (t) => { const i = triggers.indexOf(t); if (i >= 0) triggers.splice(i, 1); },

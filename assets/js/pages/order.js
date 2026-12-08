@@ -149,6 +149,7 @@ function sideCard(order, admin, canSeeAll) {
       h('span', null, t('order.total')),
       h('b', null, money(order.totalPrice))),
     payBlock(order),
+    order.photosLink ? h('a', { class: 'btn btn-primary ord-photos', href: order.photosLink }, icon('image', 18), h('span', null, t('order.photosLink'))) : null,
     order.isFullSession ? h('div', { class: 'ord-session' }, icon('camera', 18), h('span', null, t('order.fullSession'))) : null,
     h('div', { class: 'ord-label ord-label-comment' }, t('order.comment')),
     h('div', { class: 'ord-comment' + (comment ? '' : ' is-empty') }, commentText),

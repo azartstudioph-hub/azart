@@ -291,7 +291,7 @@ test('діапазони з папки: перетягування з Прові
 test('редагування бланка: поля заповнені, зміни зберігаються', async () => {
   const page = await adminPage();
   const before = byTitle('Новорічне свято');
-  await card(page, 'Новорічне свято').locator('.adm-ib >> nth=0').click();
+  await card(page, 'Новорічне свято').locator('.adm-ib-edit').click();
   await page.waitForSelector('.bm-card');
   assert.equal(await page.inputValue('#bm-title'), 'Новорічне свято');
   assert.equal(await page.inputValue('#bm-drive'), before.driveFolderId);
