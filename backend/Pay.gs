@@ -181,11 +181,12 @@ function apiChoosePayment_(req) {
     if (!serverUrl) fail_('NOT_CONFIGURED', 'Не вдалося визначити адресу сервера для LiqPay (Script properties → LIQPAY_SERVER_URL).');
 
     var album = findAlbum_(order.albumId);
-    // Призначення платежу: «За фотопослуги: Сад 1, Свято осені, Сонечко, Іваненко Марія»
+    // Призначення платежу коротко: «За фотопослуги: с7, Свято осені, г1, Іваненко Марія»
     var title = album ? String(album.title || '') : '';
     var kg = album ? String(album.kindergarten || '') : '';
     if (kg && title.toLowerCase().indexOf(kg.toLowerCase()) >= 0) kg = '';
-    var desc = 'За фотопослуги: ' + [kg, title, order.groupName, order.clientName].filter(Boolean).join(', ');
+    var desc = 'За фотопослуги: ' + [shortNum_(kg, 'с'), title, shortNum_(order.groupName, 'г'), order.clientName]
+      .filter(Boolean).join(', ');
     var ref = order.id + '_' + Date.now().toString(36);
     var params = {
       version: 3,
@@ -290,4 +291,14 @@ function formFields_(e) {
     if (k === 'data' || k === 'signature') out[k] = decodeURIComponent(pair.slice(i + 1).replace(/\+/g, ' '));
   });
   return out;
+}
+
+/**
+ * Коротка назва садка чи групи для призначення платежу: «Сад 7» → «с7», «Група № 3» → «г3».
+ * Без номера (наприклад, група «Сонечко») — назва як є.
+ */
+function shortNum_(name, letter) {
+  var s = String(name || '').trim();
+  var m = /\d+/.exec(s);
+  return m ? letter + m[0] : s;
 }
