@@ -276,7 +276,10 @@ function dailyNotifications() {
   try { tgProcessUpdates_(); } catch (e) { console.error('Telegram: ' + (e && e.message)); }
   var cutoff = iso_(new Date(Date.now() - NOTIFY.KEEP_DAYS * 86400000));
   var removed = withLock_(function () { return deleteWhere_(SHEETS.NOTIFS, function (n) { return n.createdAt && n.createdAt < cutoff; }); });
-  return 'Нагадувань: ' + made + ', видалено старих: ' + removed;
+  // стиснути аркуші, перевірити заповненість таблиці, за потреби — лист адміністратору (Archive.gs)
+  var db = '';
+  try { db = dbMaintenance_(); } catch (e) { console.error('Обслуговування бази: ' + (e && e.message)); }
+  return 'Нагадувань: ' + made + ', видалено старих: ' + removed + (db ? '. ' + db : '');
 }
 
 // ---------------------------------------------------------------

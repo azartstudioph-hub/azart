@@ -616,6 +616,16 @@ function apiDeliveryGet_(req) {
   if (!/^[a-f0-9]{24,64}$/.test(k)) fail_('NOT_FOUND', 'Посилання недійсне. Перевірте, що скопіювали його повністю.');
   var found = null;
   readAll_(SHEETS.DELIVERIES).some(function (d) { if (d.token && safeEqual_(d.token, k)) { found = d; return true; } return false; });
+  if (!found) {
+    // бланк перенесено в архів — фото показуємо й далі (без лічильника відкриттів)
+    var arch = archiveFindDelivery_(k);
+    if (arch && arch.delivery.status === 'sent') {
+      var d = arch.delivery, a = arch.album || {};
+      return { clientName: d.clientName, groupName: d.groupName, title: a.title || '', kindergarten: a.kindergarten || '',
+        folderId: d.folderId, count: d.count, sentAt: d.sentAt };
+    }
+    if (arch) found = arch.delivery;
+  }
   if (!found) fail_('NOT_FOUND', 'Посилання недійсне. Перевірте, що скопіювали його повністю.');
   if (found.status !== 'sent') fail_('REVOKED', 'Це посилання більше не діє. Зверніться до студії — вам надішлють нове.');
   // перше відкриття й кількість відкриттів (не частіше разу на 10 хвилин з одного посилання)

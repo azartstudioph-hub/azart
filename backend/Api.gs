@@ -120,7 +120,10 @@ function routes_() { return {
   deliveryScan:     { fn: apiDeliveryScan_, admin: true },
   deliverySend:     { fn: apiDeliverySend_, admin: true },
   deliveryRevoke:   { fn: apiDeliveryRevoke_, admin: true },
-  deliveryGet:      { fn: apiDeliveryGet_ }
+  deliveryGet:      { fn: apiDeliveryGet_ },
+  archiveList:      { fn: apiArchiveList_, admin: true },
+  archiveAlbums:    { fn: apiArchiveAlbums_, admin: true },
+  archiveRestore:   { fn: apiArchiveRestore_, admin: true }
 }; }
 
 // ---------------------------------------------------------------
@@ -497,6 +500,9 @@ function apiGetOrder_(req) {
   if (!id) fail_('BAD_REQUEST', 'Не вказано замовлення');
   var order = null;
   readAll_(SHEETS.ORDERS).some(function (o) { if (o.id === id) { order = o; return true; } return false; });
+  // старі бланки переносяться в архів — посилання на замовлення має працювати й далі
+  var arch = order ? null : archiveFindOrder_(id);
+  if (arch) order = arch.order;
   if (!order) fail_('NOT_FOUND', 'Замовлення не знайдено');
 
   var admin = isAdmin_(req.token);
@@ -506,12 +512,11 @@ function apiGetOrder_(req) {
   var full = admin || owner || mine;
   if (!full && hiddenOrders_()(order)) fail_('NOT_FOUND', 'Замовлення не знайдено');
 
-  var items = readAll_(SHEETS.ITEMS)
-    .filter(function (i) { return i.orderId === id; })
+  var items = (arch ? arch.items : readAll_(SHEETS.ITEMS).filter(function (i) { return i.orderId === id; }))
     .sort(function (a, b) { return a.position - b.position; })
     .map(itemOut_);
 
-  var album = findAlbum_(order.albumId);
+  var album = arch ? arch.album : findAlbum_(order.albumId);
   var summary = orderSummary_(order, full ? 'full' : getSettings_().publicNameMode);
   summary.phone = full ? order.phone : maskPhone_(order.phone);
   summary.comment = full ? order.comment : '';
@@ -522,9 +527,10 @@ function apiGetOrder_(req) {
   if (full) {
     withPaid_(summary, order);
     summary.payMethod = order.payMethod || '';
-    summary.payments = paymentsInfo_(order);
-    summary.photosLink = orderPhotosLink_(order.id);
+    summary.payments = arch ? { card: false, test: false } : paymentsInfo_(order);
+    summary.photosLink = arch ? arch.photosLink : orderPhotosLink_(order.id);
   }
+  if (arch) summary.archived = true;
   return {
     order: summary,
     album: album ? { id: album.id, title: album.title, kindergarten: album.kindergarten, isPortrait: isPortraitAlbum_(album) } : null

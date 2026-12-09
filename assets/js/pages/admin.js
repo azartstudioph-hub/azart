@@ -13,6 +13,7 @@ import { openSettingsModal } from '../admin/settings-modal.js';
 import { openUsersModal } from '../admin/users-modal.js';
 import { openNotifyModal } from '../admin/notify-modal.js';
 import { openDeliveryModal } from '../admin/delivery-modal.js';
+import { openArchiveModal, dbPercent, warnText } from '../admin/archive-modal.js';
 import { photoAppButton } from '../admin/photo-app.js';
 
 mountLayout({ active: null, account: false });
@@ -66,18 +67,46 @@ function deadlineLine(album) {
 }
 
 function dashboard(data) {
-  let { albums } = data;
+  let { albums, db } = data;
   let prices = data.prices;
 
   const summary = h('p', { class: 'adm-summary' });
+  const dbWarn = h('div', { class: 'note note-warn adm-db-warn', hidden: true });
   const grid = h('div', { class: 'adm-grid' });
   const empty = h('p', { class: 'state', hidden: true }, t('admin.none'));
 
   function paintSummary() {
     const orders = albums.reduce((s, a) => s + a.orderCount, 0);
+    const dbBtn = db ? h('button', { class: 'adm-db' + (db.warn ? ' is-warn' : ''), type: 'button', title: t('arc.title') },
+      h('i', { class: 'adm-db-bar', 'aria-hidden': 'true' }, h('i', { style: `width:${Math.max(Math.min(db.percent, 100), 3)}%` })),
+      h('span', null, t('arc.dbShort', { p: dbPercent(db) }))) : null;
+    if (dbBtn) dbBtn.addEventListener('click', openArchive);
     summary.replaceChildren(
       h('b', null, plural('admin.albums', albums.length)), ` ${t('admin.and')} `,
-      h('b', null, plural('admin.orders', orders)), ` ${t('admin.total')}`);
+      h('b', null, plural('admin.orders', orders)), ` ${t('admin.total')}`, ...(dbBtn ? [dbBtn] : []));
+    paintDbWarn();
+  }
+
+  // Таблиця бази даних заповнюється або в ній забагато замовлень — пропонуємо архів
+  function paintDbWarn() {
+    dbWarn.hidden = !(db && db.warn);
+    if (dbWarn.hidden) return;
+    const open = h('button', { class: 'btn btn-primary btn-sm', type: 'button' }, icon('archive', 16), h('span', null, t('arc.open')));
+    open.addEventListener('click', openArchive);
+    dbWarn.replaceChildren(icon('info', 20), h('div', null, h('p', null, warnText(db)), open));
+  }
+
+  function openArchive() {
+    openArchiveModal({
+      albums, db,
+      onChange: ({ removed, restored, usage }) => {
+        if (removed) albums = albums.filter((a) => !removed.includes(a.id));
+        if (restored) albums = [restored, ...albums.filter((a) => a.id !== restored.id)];
+        if (usage) db = usage;
+        paintGrid();
+        paintSummary();
+      }
+    });
   }
 
   function card(album) {
@@ -147,6 +176,8 @@ function dashboard(data) {
   usersBtn.addEventListener('click', () => openUsersModal());
   const notifyBtn = h('button', { class: 'adm-link', type: 'button' }, icon('bell', 16), h('span', null, t('anf.title')));
   notifyBtn.addEventListener('click', () => openNotifyModal());
+  const archiveBtn = h('button', { class: 'adm-link adm-archive', type: 'button' }, icon('archive', 16), h('span', null, t('arc.link')));
+  archiveBtn.addEventListener('click', openArchive);
   const importLink = h('a', { class: 'adm-link', href: 'import.html' }, icon('upload', 16), h('span', null, t('imp.link')));
   const outBtn = h('button', { class: 'adm-link', type: 'button' }, icon('logout', 16), h('span', null, t('admin.logout')));
   outBtn.addEventListener('click', () => { logout(); location.reload(); });
@@ -157,13 +188,13 @@ function dashboard(data) {
     h('div', { class: 'adm-top' },
       h('div', null, h('h1', { class: 'adm-title' }, t('admin.title')), summary),
       h('div', { class: 'adm-top-actions' }, pricesBtn, createBtn)),
-    h('div', { class: 'adm-sub' }, photoAppButton(), settingsBtn, usersBtn, notifyBtn, importLink, outBtn),
-    grid, empty);
+    h('div', { class: 'adm-sub' }, photoAppButton(), settingsBtn, usersBtn, notifyBtn, archiveBtn, importLink, outBtn),
+    dbWarn, grid, empty);
 }
 
 async function load() {
   const [overview, p] = await Promise.all([api('adminOverview'), api('getPrices')]);
-  return { albums: overview.albums, prices: p.prices };
+  return { albums: overview.albums, prices: p.prices, db: overview.db || null };
 }
 
 async function boot() {

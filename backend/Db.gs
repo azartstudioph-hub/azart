@@ -59,6 +59,8 @@ function createSheet_(name) {
   if (!schema) fail_('INTERNAL', 'Невідомий аркуш ' + name);
   var sh = ss_().insertSheet(name);
   var names = schema.map(function (c) { return c[0]; });
+  // Новий аркуш має 26 колонок, а кожна клітинка, навіть порожня, рахується в ліміт файлу
+  if (sh.getMaxColumns() > names.length) sh.deleteColumns(names.length + 1, sh.getMaxColumns() - names.length);
   sh.getRange(1, 1, 1, names.length).setValues([names]).setFontWeight('bold');
   sh.setFrozenRows(1);
   // Текстовий формат для всіх рядків, що вже існують в аркуші (далі - при додаванні).
@@ -80,6 +82,8 @@ function headers_(sh, name) {
     // Перша порожня колонка в кінці заголовків
     var firstEmpty = raw.length;
     while (firstEmpty > 0 && !raw[firstEmpty - 1]) firstEmpty--;
+    var need = firstEmpty + missing.length;
+    if (need > sh.getMaxColumns()) sh.insertColumnsAfter(sh.getMaxColumns(), need - sh.getMaxColumns());
     sh.getRange(1, firstEmpty + 1, 1, missing.length).setValues([missing]).setFontWeight('bold');
     raw = raw.slice(0, firstEmpty).concat(missing);
   }
@@ -177,11 +181,32 @@ function appendRows_(name, objs) {
   var rows = objs.map(function (o) { return toRow_(hs, types, o); });
   var start = Math.max(sh.getLastRow(), 1) + 1;
   var need = start + rows.length - 1;
-  if (need > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), need - sh.getMaxRows() + 200);
-  textRuns_(hs, types).forEach(function (r) {
-    sh.getRange(start, r[0], rows.length, r[1]).setNumberFormat('@');
-  });
-  sh.getRange(start, 1, rows.length, hs.length).setValues(rows);
+  try {
+    if (need > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), need - sh.getMaxRows() + 200);
+    textRuns_(hs, types).forEach(function (r) {
+      sh.getRange(start, r[0], rows.length, r[1]).setNumberFormat('@');
+    });
+    sh.getRange(start, 1, rows.length, hs.length).setValues(rows);
+  } catch (e) {
+    if (isCellLimitError_(e)) { dbFullAlert_(); fail_('DB_FULL', 'Сервер тимчасово не може зберегти дані. Ми вже знаємо про це — спробуйте, будь ласка, пізніше.'); }
+    throw e;
+  }
+}
+
+/** Google відмовив: файл таблиці досяг ліміту клітинок. */
+function isCellLimitError_(e) {
+  return /limit of [\d,. ]+ cells|above the limit|ліміт.*клітин/i.test(String((e && e.message) || e));
+}
+
+/**
+ * Виконує fn з іншою таблицею як базою (архів): readAll_, appendRows_ тощо працюють з нею.
+ * Після виконання повертає основну таблицю.
+ */
+function inDb_(ss, fn) {
+  var prev = { ss: DB_.ss, headers: DB_.headers };
+  DB_.ss = ss;
+  DB_.headers = {};
+  try { return fn(); } finally { DB_.ss = prev.ss; DB_.headers = prev.headers; }
 }
 
 /** Повністю переписує рядок (об'єкт має містити __row з readAll_). */

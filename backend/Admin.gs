@@ -10,12 +10,18 @@ function apiAdminOverview_() {
   var counts = {};
   var orders = readAll_(SHEETS.ORDERS);
   orders.forEach(function (o) { counts[o.albumId] = (counts[o.albumId] || 0) + 1; });
+  var lastDay = lastOrderDays_(orders);
   var albums = sortByCreatedDesc_(loadAlbums_()).map(function (a) {
     var p = albumPublic_(a);
     p.orderCount = counts[a.id] || 0;
+    var r = archiveReady_(a, lastDay[a.id]);
+    p.archivable = r.ok;
+    p.idleDays = r.idle;
     return p;
   });
-  return { albums: albums, totals: { albums: albums.length, orders: orders.length } };
+  var db = null;
+  try { db = dbUsage_(); } catch (e) { console.error('dbUsage_: ' + (e && e.message)); }
+  return { albums: albums, totals: { albums: albums.length, orders: orders.length }, db: db };
 }
 
 // ---------------------------------------------------------------
