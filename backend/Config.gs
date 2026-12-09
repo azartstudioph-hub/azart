@@ -87,7 +87,7 @@ SCHEMAS[SHEETS.ALBUMS] = [
   ['id', 's'], ['title', 's'], ['kindergarten', 's'], ['deadline', 's'],
   ['driveFolderId', 's'], ['types', 'j'], ['sizes', 'j'], ['formats', 'j'],
   ['typeRanges', 'j'], ['createdAt', 's'], ['updatedAt', 's'],
-  ['discountEnabled', 'b']
+  ['discountEnabled', 'b'], ['archivedAt', 's']   // archivedAt — заповнюється лише в файлі архіву
 ];
 SCHEMAS[SHEETS.ORDERS] = [
   ['id', 's'], ['secret', 's'], ['albumId', 's'],

@@ -162,3 +162,17 @@ test('дані ФОП для сторінок оферти: збереження
   assert.deepEqual(info.business, { name: 'ФОП Іваненко Іван', taxId: '1234567890', address: 'м. Київ', email: 'a@b.ua' });
   assert.deepEqual(info.payments, { card: false, test: false });
 });
+
+test('оплата прийшла, коли бланк уже в архіві — записується в архів', () => {
+  const { gas, call, order, token, albums } = setup();
+  const co = call('choosePayment', { id: order.id, key: order.secret, method: 'card' }).data.checkout;
+  const ref = dec(co.data).order_id;
+  gas.advance(40 * 86400000);
+  const ar = call('archiveAlbums', { token, ids: [albums.a2.id] });
+  assert.ok(ar.ok, JSON.stringify(ar.error));
+  const data = enc({ order_id: ref, status: 'sandbox', amount: order.totalPrice, currency: 'UAH', payment_id: 777 });
+  assert.equal(gas.postForm({ data, signature: sign(data) }), 'ok');
+  const o = call('getOrder', { id: order.id, key: order.secret }).data.order;
+  assert.equal(o.archived, true);
+  assert.equal(o.paid, true);
+});

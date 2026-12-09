@@ -41,6 +41,10 @@ function setup() {
     }
   });
   log.push('Аркуші: ' + Object.keys(SHEETS).map(function (k) { return SHEETS[k]; }).join(', '));
+  // зайві порожні колонки й рядки рахуються в ліміт клітинок файлу — прибираємо
+  var freed = compactSheets_(ss);
+  var usage = dbUsage_(true);
+  log.push('Заповненість таблиці: ' + usage.percent + '%' + (freed ? ' (звільнено клітинок: ' + freed + ')' : ''));
 
   // 3. Ціни за замовчуванням (лише якщо порожньо)
   if (!readAll_(SHEETS.PRICES).length) {
@@ -81,6 +85,11 @@ function selfTest() {
   check('Таблиця', function () { return ss_().getName(); });
   Object.keys(SHEETS).forEach(function (k) {
     check('Аркуш ' + SHEETS[k], function () { return readAll_(SHEETS[k]).length + ' рядків'; });
+  });
+  check('Заповненість таблиці', function () {
+    var u = dbUsage_(true);
+    if (u.warn === 'full') throw new Error(u.percent + '% — перенесіть старі бланки в архів');
+    return u.percent + '%, замовлень ' + u.orders + (u.archives ? ', файлів архіву: ' + u.archives : '');
   });
   check('GOOGLE_CLIENT_ID', function () { if (!prop_(PROPS.GOOGLE_CLIENT_ID)) throw new Error('не задано'); return 'задано'; });
   check('Адміністратори', function () { var a = adminEmails_(); if (!a.length) throw new Error('не визначено: задайте ADMIN_EMAILS'); return a.join(', '); });

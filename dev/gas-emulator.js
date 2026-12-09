@@ -99,7 +99,32 @@ class Sheet {
   getLastRow() { let m = 0; for (const key of this.cells.keys()) m = Math.max(m, +key.split(':')[0]); return m; }
   getLastColumn() { let m = 0; for (const key of this.cells.keys()) m = Math.max(m, +key.split(':')[1]); return m; }
   getMaxRows() { return this.maxRows; }
+  getMaxColumns() { return this.maxCols; }
   insertRowsAfter(after, n) { this.maxRows += n; }
+  insertColumnsAfter(after, n) { this.maxCols += n; }
+  /** Зсуває клітинки (r/c ≥ from+n) на n назад по рядках чи колонках; самі видалені — зникають. */
+  shift(axis, from, n) {
+    const move = (map) => {
+      const out = new Map();
+      for (const [key, v] of map) {
+        const [r, c] = key.split(':').map(Number);
+        const x = axis === 'r' ? r : c;
+        if (x >= from && x < from + n) continue;
+        const nx = x >= from + n ? x - n : x;
+        out.set(axis === 'r' ? this.k(nx, c) : this.k(r, nx), v);
+      }
+      return out;
+    };
+    this.cells = move(this.cells); this.formats = move(this.formats);
+  }
+  deleteRows(start, n) {
+    if (start < 1 || n < 1 || start + n - 1 > this.maxRows || n >= this.maxRows) throw new Error('Those rows are out of bounds.');
+    this.shift('r', start, n); this.maxRows -= n;
+  }
+  deleteColumns(start, n) {
+    if (start < 1 || n < 1 || start + n - 1 > this.maxCols || n >= this.maxCols) throw new Error('Those columns are out of bounds.');
+    this.shift('c', start, n); this.maxCols -= n;
+  }
   setFrozenRows() {}
 }
 
@@ -308,7 +333,7 @@ function createGas(opts = {}) {
     snapshot() {
       const out = { props: Object.assign({}, props), sheets: {} };
       for (const [id, ss] of spreadsheets) {
-        out.sheets[id] = { name: ss.name, tabs: ss.sheets.map((s) => ({ name: s.name, maxRows: s.maxRows,
+        out.sheets[id] = { name: ss.name, tabs: ss.sheets.map((s) => ({ name: s.name, maxRows: s.maxRows, maxCols: s.maxCols,
           cells: [...s.cells.entries()].map(([k, v]) => [k, v instanceof Date ? { $d: v.toISOString() } : v]),
           formats: [...s.formats.entries()] })) };
       }

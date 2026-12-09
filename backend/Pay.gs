@@ -267,7 +267,9 @@ function liqpayCallback_(data, signature) {
   var orderId = payRefOrderId_(d.order_id);
   withLock_(function () {
     var order = findOrderRow_(orderId);
-    if (order && applyLiqpay_(order, d)) writeRow_(SHEETS.ORDERS, order);
+    if (order) { if (applyLiqpay_(order, d)) writeRow_(SHEETS.ORDERS, order); return; }
+    // бланк уже в архіві — оплату записуємо туди
+    archiveUpdateOrder_(orderId, function (o) { return applyLiqpay_(o, d); });
   });
   return ContentService.createTextOutput('ok');
 }
