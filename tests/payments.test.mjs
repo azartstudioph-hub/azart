@@ -67,7 +67,14 @@ test('картка: сервер підписує платіж на суму з 
   assert.match(p.order_id, new RegExp('^' + order.id + '_'));
   assert.equal(p.result_url, 'https://azart.example/order.html?id=1&key=2');
   assert.equal(p.server_url, 'https://script.google.com/macros/s/DEV/exec');
-  assert.match(p.description, /^За фотопослуги: .*Випускний, Тест Оплата$/);
+  assert.equal(p.description, 'За фотопослуги: с1, Випускний, Тест Оплата');
+});
+
+test('призначення платежу: садок і група коротко — с№, г№', () => {
+  const { gas } = setup();
+  const cases = [['Сад 7', 'с', 'с7'], ['ЗДО № 282', 'с', 'с282'], ['Садочок «Веселка» №12', 'с', 'с12'],
+    ['Група 1', 'г', 'г1'], ['3', 'г', 'г3'], ['Група № 4 «Сонечко»', 'г', 'г4'], ['Сонечко', 'г', 'Сонечко'], ['', 'г', '']];
+  for (const [name, letter, want] of cases) assert.equal(gas.run('shortNum_', name, letter), want, name);
 });
 
 test('чужий ключ замовлення — відмова; адреса повернення лише на сторінку замовлення', () => {
