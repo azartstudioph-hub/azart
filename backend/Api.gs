@@ -96,8 +96,10 @@ function routes_() { return {
   pushSubscribe:    { fn: apiPushSubscribe_ },
   pushUnsubscribe:  { fn: apiPushUnsubscribe_ },
   userPrivacy:      { fn: apiUserPrivacy_ },
+  myOrders:         { fn: apiMyOrders_ },
   // адміністратор
   adminOverview:    { fn: apiAdminOverview_, admin: true },
+  clientCard:       { fn: apiClientCard_, admin: true },
   saveAlbum:        { fn: apiSaveAlbum_, admin: true },
   deleteAlbum:      { fn: apiDeleteAlbum_, admin: true },
   savePrices:       { fn: apiSavePrices_, admin: true },
@@ -526,6 +528,7 @@ function apiGetOrder_(req) {
   summary.admin = admin;
   if (full) {
     withPaid_(summary, order);
+    summary.shareKey = order.secret;     // для QR-коду замовлення: посилання, що відкриває його на іншому пристрої
     summary.payMethod = order.payMethod || '';
     summary.payments = arch ? { card: false, test: false } : paymentsInfo_(order);
     summary.photosLink = arch ? arch.photosLink : orderPhotosLink_(order.id);

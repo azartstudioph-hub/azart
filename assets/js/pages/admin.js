@@ -14,6 +14,7 @@ import { openUsersModal } from '../admin/users-modal.js';
 import { openNotifyModal } from '../admin/notify-modal.js';
 import { openDeliveryModal } from '../admin/delivery-modal.js';
 import { openArchiveModal, dbPercent, warnText } from '../admin/archive-modal.js';
+import { openScanner } from '../qr.js';
 import { photoAppButton } from '../admin/photo-app.js';
 
 mountLayout({ active: null, account: false });
@@ -177,6 +178,9 @@ function dashboard(data) {
   const notifyBtn = h('button', { class: 'adm-link', type: 'button' }, icon('bell', 16), h('span', null, t('anf.title')));
   notifyBtn.addEventListener('click', () => openNotifyModal());
   const archiveBtn = h('button', { class: 'adm-link adm-archive', type: 'button' }, icon('archive', 16), h('span', null, t('arc.link')));
+  // сканувати QR-код клієнта (картка клієнта), замовлення чи бланка
+  const scanBtn = h('button', { class: 'adm-link adm-scan', type: 'button' }, icon('scan', 16), h('span', null, t('qr.scan')));
+  scanBtn.addEventListener('click', () => openScanner());
   archiveBtn.addEventListener('click', openArchive);
   const importLink = h('a', { class: 'adm-link', href: 'import.html' }, icon('upload', 16), h('span', null, t('imp.link')));
   const outBtn = h('button', { class: 'adm-link', type: 'button' }, icon('logout', 16), h('span', null, t('admin.logout')));
@@ -188,7 +192,7 @@ function dashboard(data) {
     h('div', { class: 'adm-top' },
       h('div', null, h('h1', { class: 'adm-title' }, t('admin.title')), summary),
       h('div', { class: 'adm-top-actions' }, pricesBtn, createBtn)),
-    h('div', { class: 'adm-sub' }, photoAppButton(), settingsBtn, usersBtn, notifyBtn, archiveBtn, importLink, outBtn),
+    h('div', { class: 'adm-sub' }, photoAppButton(), scanBtn, settingsBtn, usersBtn, notifyBtn, archiveBtn, importLink, outBtn),
     dbWarn, grid, empty);
 }
 

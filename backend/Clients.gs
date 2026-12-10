@@ -1,0 +1,94 @@
+/**
+ * Clients.gs — історія замовлень у кабінеті та картка клієнта за його QR-кодом.
+ *
+ *  - myOrders (батьки): замовлення, прив'язані до акаунта; старі бланки з архіву — на запит.
+ *  - clientCard (адміністратор): QR-код з кабінету веде на client.html?c=<id користувача>.
+ *    Фотограф сканує код під час видачі фото й бачить клієнта та всі його замовлення
+ *    (а також замовлення без акаунта з тим самим телефоном). Іншим за кодом нічого не видно.
+ */
+
+/** Посилання на сторінку замовлення з ключем власника. */
+function orderLink_(o) {
+  return siteUrl_() + 'order.html?id=' + encodeURIComponent(o.id) + '&key=' + encodeURIComponent(o.secret || '');
+}
+
+/** Коротко про замовлення для списків: бланк, група, сума, оплата, електронні фото. */
+function orderBrief_(o, albums, photos, archived) {
+  var a = albums[o.albumId] || {};
+  return {
+    id: o.id, createdAt: o.createdAt, link: orderLink_(o),
+    albumTitle: a.title || '', kindergarten: a.kindergarten || '', albumId: o.albumId,
+    clientName: o.clientName, groupName: o.groupName,
+    totalPhotos: Number(o.totalPhotos) || 0, totalPrice: Number(o.totalPrice) || 0,
+    isFullSession: !!o.isFullSession, status: o.status || '',
+    paid: o.payStatus === 'paid', payMethod: o.payMethod || '',
+    photosLink: photos[o.id] || '', archived: !!archived, byPhone: !o.userId
+  };
+}
+
+/** Посилання на електронні фото для кожного замовлення поточної бази: { orderId: link }. */
+function photoLinks_() {
+  var out = {};
+  readAll_(SHEETS.DELIVERIES).forEach(function (d) { if (d.status === 'sent' && d.token) out[d.orderId] = deliveryLink_(d.token); });
+  return out;
+}
+
+function albumsById_() {
+  var out = {};
+  readAll_(SHEETS.ALBUMS).forEach(function (a) { out[a.id] = { title: a.title, kindergarten: a.kindergarten }; });
+  return out;
+}
+
+/** Замовлення поточної бази за умовою, коротко. */
+function briefsWhere_(pred, archived) {
+  var albums = albumsById_();
+  var photos = photoLinks_();
+  return readAll_(SHEETS.ORDERS).filter(pred).map(function (o) { return orderBrief_(o, albums, photos, archived); });
+}
+
+/** Те саме в усіх файлах архіву. */
+function archiveBriefsWhere_(pred) {
+  var out = [];
+  archiveFiles_().forEach(function (ss) {
+    inDb_(ss, function () { out = out.concat(briefsWhere_(pred, true)); });
+  });
+  return out;
+}
+
+function byNewest_(a, b) { return String(b.createdAt).localeCompare(String(a.createdAt)); }
+
+/** Історія замовлень у кабінеті. archive: true — лише замовлення старих бланків з архіву. */
+function apiMyOrders_(req) {
+  var me = requireUser_(req);
+  var mine = function (o) { return o.userId === me.id; };
+  if (req.archive) return { orders: archiveBriefsWhere_(mine).sort(byNewest_) };
+  return { orders: briefsWhere_(mine, false).sort(byNewest_), hasArchive: archiveIds_().length > 0 };
+}
+
+/** Картка клієнта для фотографа (за QR-кодом з кабінету). */
+function apiClientCard_(req) {
+  var id = String(req.c || '').trim();
+  if (!/^[A-Za-z0-9-]{8,64}$/.test(id)) fail_('BAD_REQUEST', 'Невірний QR-код клієнта');
+  var u = userById_(id);
+  if (!u) fail_('NOT_FOUND', 'Клієнта не знайдено. Можливо, акаунт видалено.');
+  var phone = normPhone_(u.phone);
+  var theirs = function (o) {
+    if (o.userId) return o.userId === u.id;
+    return !!phone && normPhone_(o.phone) === phone;        // замовлення до реєстрації — за телефоном
+  };
+  var orders = briefsWhere_(theirs, false).concat(archiveBriefsWhere_(theirs)).sort(byNewest_);
+  var sum = 0, paid = 0;
+  orders.forEach(function (o) {
+    sum += o.totalPrice;
+    if (o.paid) paid += o.totalPrice;                       // оплачено карткою на сайті
+  });
+  return {
+    client: {
+      id: u.id, name: u.name || '', phone: u.phone || '', email: u.email || '',
+      kindergarten: u.kindergarten || '', groupName: u.groupName || '',
+      createdAt: u.createdAt || '', lastLogin: u.lastLogin || '', status: u.status || ''
+    },
+    orders: orders,
+    totals: { count: orders.length, sum: sum, paid: paid }
+  };
+}

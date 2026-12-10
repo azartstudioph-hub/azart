@@ -1,9 +1,10 @@
-// Особистий кабінет батьків. Поки що: профіль, пароль, вихід.
-// Решта вкладок кабінету з'явиться пізніше (замовлення, фото тощо).
+// Особистий кабінет батьків: QR-код клієнта, профіль, вхід, історія замовлень.
 import { mountLayout } from '../layout.js';
-import { t } from '../i18n.js';
-import { h, icon, $ } from '../util.js';
-import { ApiError } from '../api.js';
+import { t, plural } from '../i18n.js';
+import { h, icon, $, buildUrl } from '../util.js';
+import { api, ApiError, errorText } from '../api.js';
+import { orderRow } from '../order-brief.js';
+import { qrTile, scanButton } from '../qr.js';
 import { kindergartenLabel } from '../domain.js';
 import { confirmDialog, toast } from '../modal.js';
 import { getUser, refreshMe, updateProfile, changePassword, logout, logoutAll, phoneLabel, accountError, onSessionChange } from '../account.js';
@@ -20,6 +21,8 @@ function busy(btn, on) {
 }
 
 let editing = null;   // 'profile' | 'password' | null
+// «Мої замовлення»: стан між перемальовуваннями кабінету
+const orders = { list: null, error: null, loading: false, hasArchive: false, archive: null, archiveBusy: false, el: null };
 
 if (!getUser()) location.replace('login.html?next=cabinet.html');
 else { render(getUser()); refreshMe({ force: true }).then((u) => { if (!u) location.replace('login.html?next=cabinet.html'); else if (!editing) render(u); }); }
@@ -31,13 +34,83 @@ function render(u) {
     h('div', { class: 'acc-cab-head' },
       h('h1', { class: 'page-title' }, first ? t('acc.hello', { name: first }) : t('acc.cabinet')),
       h('p', { class: 'page-sub' }, t('acc.cabinetSub'))),
+    qrCard(u),
     !u.complete && editing !== 'profile' ? h('div', { class: 'note note-warn' }, icon('info', 20), h('div', null, t('acc.incomplete'))) : null,
     h('div', { class: 'acc-cab-grid' },
       editing === 'profile' ? profileEditor(u) : profileCard(u),
       h('div', { class: 'acc-cab-side' },
-        editing === 'password' ? passwordEditor(u) : securityCard(u),
-        h('section', { class: 'acc-box acc-soon' }, icon('image', 22), h('div', null, h('b', null, t('acc.soonTitle')), h('p', null, t('acc.soonText'))))))));
+        editing === 'password' ? passwordEditor(u) : securityCard(u))),
+    ordersBox()));
   if (!u.complete && !editing) { editing = 'profile'; render(u); }
+}
+
+// ---- QR-код клієнта ---------------------------------------------------------
+// Фотограф сканує його під час видачі фото й бачить замовлення клієнта (client.html).
+function qrCard(u) {
+  const url = new URL(buildUrl('client.html', { c: u.id }), location.href).href;
+  const opts = { url, title: u.name || t('qr.clientTitle'), subtitle: t('qr.clientSub'), hint: t('qr.clientHint'), file: `QR ${u.name || 'AZART'}`, label: t('qr.clientTitle') };
+  return h('section', { class: 'acc-qr' },
+    qrTile(opts),
+    h('div', { class: 'acc-qr-text' },
+      h('h2', null, t('qr.clientTitle')),
+      h('p', null, t('qr.clientText')),
+      h('div', { class: 'acc-qr-btns' }, scanButton('btn btn-ghost btn-sm'))));
+}
+
+// ---- Мої замовлення ----------------------------------------------------------
+
+function ordersBox() {
+  const box = h('section', { class: 'acc-box acc-orders', id: 'orders' });
+  orders.el = box;
+  paintOrders();
+  if (!orders.list && !orders.error && !orders.loading) loadOrders();
+  return box;
+}
+
+async function loadOrders() {
+  orders.loading = true; orders.error = null;
+  paintOrders();
+  try {
+    const d = await api('myOrders');
+    orders.list = d.orders; orders.hasArchive = !!d.hasArchive;
+  } catch (e) { orders.error = e; }
+  orders.loading = false;
+  paintOrders();
+}
+
+async function loadArchive() {
+  orders.archiveBusy = true; paintOrders();
+  try { orders.archive = (await api('myOrders', { archive: true }, { timeout: 90000 })).orders; } catch (e) { toast(errorText(e), 'error'); }
+  orders.archiveBusy = false; paintOrders();
+}
+
+function paintOrders() {
+  const box = orders.el;
+  if (!box) return;
+  const head = h('div', { class: 'acc-box-head' }, h('h2', null, t('acc.orders')),
+    orders.list && orders.list.length ? h('span', { class: 'acc-orders-n' }, plural('admin.orders', orders.list.length)) : null);
+  const kids = [head];
+  if (orders.loading && !orders.list) kids.push(h('div', { class: 'acc-orders-load' }, h('span', { class: 'spin' }), h('span', null, t('common.loading'))));
+  else if (orders.error) {
+    const retry = h('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, t('common.retry'));
+    retry.addEventListener('click', loadOrders);
+    kids.push(h('div', { class: 'note note-error' }, icon('info', 18), h('span', null, errorText(orders.error)), retry));
+  } else if (orders.list) {
+    if (!orders.list.length && !(orders.archive && orders.archive.length)) {
+      kids.push(h('p', { class: 'acc-orders-empty' }, t('acc.ordersEmpty')), h('a', { class: 'btn btn-primary btn-sm acc-orders-new', href: 'orders.html' }, icon('plus', 16), h('span', null, t('acc.ordersNew'))));
+    }
+    if (orders.list.length) kids.push(h('div', { class: 'acc-order-list' }, orders.list.map(orderRow)));
+    if (orders.archive && orders.archive.length) kids.push(h('h3', { class: 'acc-orders-sub' }, t('acc.ordersOld')), h('div', { class: 'acc-order-list' }, orders.archive.map(orderRow)));
+    else if (orders.archive) kids.push(h('p', { class: 'acc-orders-empty' }, t('acc.ordersOldEmpty')));
+    else if (orders.hasArchive) {
+      const more = h('button', { class: 'btn btn-ghost btn-sm acc-orders-more', type: 'button', disabled: orders.archiveBusy },
+        orders.archiveBusy ? h('span', { class: 'spin' }) : icon('archive', 16), h('span', null, t('acc.ordersShowOld')));
+      more.addEventListener('click', loadArchive);
+      kids.push(more);
+    }
+    kids.push(h('p', { class: 'acc-orders-note' }, icon('info', 15), h('span', null, t('acc.ordersNote'))));
+  }
+  box.replaceChildren(...kids);
 }
 
 function row(label, value) {

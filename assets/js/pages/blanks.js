@@ -8,10 +8,24 @@ import { albumTarget } from '../order-nav.js';
 import { getUser } from '../session.js';
 import { toast } from '../modal.js';
 import { CONFIG } from '../config.js';
+import { qrTile } from '../qr.js';
 
 mountLayout({ active: 'orders' });
 
 const q = params();
+
+// QR-код бланка веде сюди (?album=ID): одразу відкриваємо бланк — у свою групу, якщо її видно з профілю
+if (q.get('album')) {
+  $('#app').append(h('div', { class: 'container' }, h('div', { class: 'state' }, h('span', { class: 'spin' }))));
+  api('getAlbum', { id: q.get('album') })
+    .then(({ album }) => albumTarget(album, 'create'))
+    .then((url) => location.replace(url))
+    .catch((e) => {
+      $('#app').replaceChildren(h('div', { class: 'container' }, h('p', { class: 'state' }, errorText(e)),
+        h('p', { class: 'state' }, h('a', { class: 'btn btn-primary', href: 'orders.html' }, t('blanks.back')))));
+    });
+}
+
 const me = getUser();
 const sad = q.get('sad') || (me && me.kindergarten) || CONFIG.KINDERGARTENS[0];
 const intent = q.get('intent') === 'view' ? 'view' : 'create';
@@ -37,23 +51,29 @@ function albumCard(album) {
       btn.textContent = label;
     }
   });
+  // QR-код бланка: роздрукувати для садочка чи переслати батькам
+  const qr = qrTile({
+    url: new URL(buildUrl('blanks.html', { album: album.id }), location.href).href,
+    title: album.title, subtitle: [album.kindergarten, deadlineText].filter(Boolean).join(' · '),
+    hint: t('qr.albumHint'), file: `QR ${album.title}`, label: t('qr.albumLabel', { title: album.title }), className: 'bcard-qr'
+  });
   return h('article', { class: 'bcard' },
     h('span', { class: 'bdot ' + (closed ? 'is-closed' : 'is-open'), role: 'img', tabindex: '0', 'aria-label': tip, title: tip }),
     h('h2', { class: 'bcard-title' }, album.title),
     h('div', { class: 'bcard-deadline' }, icon('calendar', 18), h('span', null, deadlineText)),
-    btn);
+    h('div', { class: 'bcard-foot' }, btn, qr));
 }
 
 const app = $('#app');
 const box = h('div', { class: 'blanks' });
-app.append(
+if (!q.get('album')) app.append(
   h('div', { class: 'container blanks-top' },
     h('a', { class: 'back-link', href: 'orders.html' }, icon('arrowLeft', 18), h('span', null, t('blanks.back'))),
     h('header', { class: 'page-head blanks-head' },
       h('h1', { class: 'page-title' }, sad), h('p', { class: 'page-sub' }, t('blanks.pick')))),
   h('div', { class: 'container blanks-wrap' }, box));
 
-loadInto(box, () => api('listAlbums', { kindergarten: sad }), ({ albums }) => {
+if (!q.get('album')) loadInto(box, () => api('listAlbums', { kindergarten: sad }), ({ albums }) => {
   if (!albums.length) {
     box.append(h('p', { class: 'state' }, t('blanks.empty')));
     return;

@@ -12,6 +12,7 @@ import { confirmDialog, toast } from '../modal.js';
 import { getPhotos, thumbUrl, fallbackThumbUrl } from '../drive.js';
 import { openViewer } from '../viewer.js';
 import { payByCard } from '../payment.js';
+import { qrTile } from '../qr.js';
 
 mountLayout({ active: 'orders' });
 
@@ -134,7 +135,17 @@ function searchBar(order) {
   return h('div', { class: 'ord-bar' }, make, out);
 }
 
-function sideCard(order, admin, canSeeAll) {
+/** QR-код замовлення: відкриває його на іншому пристрої (або фотографу під час видачі). */
+function orderQr(order, album) {
+  if (!order.shareKey) return null;
+  const url = new URL(buildUrl('order.html', { id: order.id, key: order.shareKey }), location.href).href;
+  const sub = [album && album.title, order.groupName].filter(Boolean).join(' · ');
+  return h('div', { class: 'ord-qr' },
+    qrTile({ url, title: order.clientName || t('qr.orderTitle'), subtitle: sub, hint: t('qr.orderHint'), file: `QR ${order.clientName || ''} ${album ? album.title : ''}`.trim(), label: t('qr.orderTitle') }),
+    h('div', { class: 'ord-qr-text' }, h('b', null, t('qr.orderTitle')), h('span', null, t('qr.orderText'))));
+}
+
+function sideCard(order, admin, canSeeAll, album) {
   const comment = String(order.comment || '').replace(/<\/?p>/gi, '').trim();
   const commentText = comment || (order.commentHidden ? t('order.commentHidden') : '-');
   return h('aside', { class: 'ord-card' },
@@ -145,6 +156,7 @@ function sideCard(order, admin, canSeeAll) {
       order.groupName ? h('div', { class: 'ord-fact' }, h('div', { class: 'ord-label' }, t('order.group')), h('div', { class: 'ord-val' }, order.groupName)) : null,
       h('div', { class: 'ord-fact' }, h('div', { class: 'ord-label' }, t('order.phone')), h('div', { class: 'ord-val' }, order.phone || '-')),
       h('div', { class: 'ord-fact' }, h('div', { class: 'ord-label' }, t('order.photos')), h('div', { class: 'ord-val' }, String(order.totalPhotos)))),
+    orderQr(order, album),
     h('div', { class: 'ord-total' },
       h('span', null, t('order.total')),
       h('b', null, money(order.totalPrice))),
@@ -230,7 +242,7 @@ loadInto(box, load, ({ order, album }) => {
   }
 
   const tbl = table(order);
-  const side = sideCard(order, admin, order.canSeeAll);
+  const side = sideCard(order, admin, order.canSeeAll, album);
   const payNote = h('div', { class: 'note ord-pay-result', role: 'status', 'aria-live': 'polite', hidden: true });
   if (order.archived && admin) box.append(h('div', { class: 'note note-info ord-archived' }, icon('archive', 20), h('div', null, t('order.archived'))));
   box.append(payNote, h('div', { class: 'ord-grid' }, tbl.node, side));
