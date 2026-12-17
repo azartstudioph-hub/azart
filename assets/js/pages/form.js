@@ -1,25 +1,35 @@
 // Форма замовлення (звичайні бланки та портретні з «Вся фотосесія»).
 // URL: form.html?album=ID[&group=FOLDER_ID&groupName=Назва][&scrollTo=photo]
+// Зміна оформленого замовлення (поки бланк відкритий): ...&edit=ID_ЗАМОВЛЕННЯ&key=КЛЮЧ
 import { mountBareLayout } from '../layout.js';
 import { t, getLang, tv } from '../i18n.js';
-import { h, icon, params, buildUrl, $, debounce, uid, fmtDateLong } from '../util.js';
+import { h, icon, params, buildUrl, $, debounce, uid, fmtDateLong, fmtDateShort } from '../util.js';
 import { api, errorText, requestId, ApiError, isAdminLoggedIn } from '../api.js';
 import { loadingState, errorState } from '../ui.js';
 import { toast, openModal, confirmDialog } from '../modal.js';
 import { FORMAT_DIGITAL, TYPE_PORTRAIT, groupKey, cleanGroupName, isPortraitAlbum, normSize, photoNumber } from '../domain.js';
 import { calcOrder, formatMoney } from '../pricing.js';
-import { draftKey, loadDraft, saveDraft, clearDraft, clearSelection, removeFromSelection } from '../draft.js';
+import { draftKey, editDraftKey, loadDraft, saveDraft, clearDraft, clearSelection, removeFromSelection } from '../draft.js';
 import { createRowsEditor } from '../rows.js';
 import { openViewer } from '../viewer.js';
 import { payByCard, chooseCash } from '../payment.js';
 import { getUser, phoneLabel } from '../account.js';
+import { getPhotos } from '../drive.js';
 
 const q = params();
 const albumId = q.get('album') || '';
 const groupFolderId = q.get('group') || '';
 const groupName = cleanGroupName(q.get('groupName') || '');
+// зміна вже оформленого замовлення
+const editId = q.get('edit') || '';
+const editKeyParam = q.get('key') || '';
+const orderHref = (key) => buildUrl('order.html', { id: editId, key });
+const money = (n) => `${formatMoney(n)} ${t('common.currency')}`;
 
-const { titleEl } = mountBareLayout({ backHref: 'index.html', backKey: 'form.home', title: '' });
+const { titleEl } = mountBareLayout({
+  backHref: editId ? orderHref(editKeyParam) : 'index.html',
+  backKey: editId ? 'form.backOrder' : 'form.home', title: ''
+});
 const app = $('#app');
 
 // Повернення кнопкою «Назад» браузера може віддати стару копію сторінки — перечитуємо чернетку.
@@ -29,26 +39,95 @@ async function boot() {
   app.replaceChildren(h('div', { class: 'container' }, loadingState()));
   try {
     if (!albumId) throw new Error(t('form.noAlbum'));
-    const [{ album }, { prices }] = await Promise.all([api('getAlbum', { id: albumId }), api('getPrices')]);
-    start(album, prices);
+    const [{ album }, { prices }, found] = await Promise.all([
+      api('getAlbum', { id: albumId }), api('getPrices'),
+      editId ? api('getOrder', { id: editId, ...(editKeyParam ? { key: editKeyParam } : {}) }) : null
+    ]);
+    let edit = null;
+    if (found) {
+      const o = found.order;
+      if (!o.canSeeAll) throw new Error(t('form.editNoAccess'));
+      edit = { order: o, key: editKeyParam || o.shareKey || '', album: found.album };
+      if (!o.canEdit) { showEditClosed(edit); return; }
+      await seedEditDraft(album, edit);
+    }
+    start(album, prices, edit);
   } catch (e) {
     const msg = e instanceof ApiError ? e : (e && e.message) || t('err.generic');
     app.replaceChildren(h('div', { class: 'container' }, errorState(msg, boot)));
   }
 }
 
-function start(album, prices) {
+/** Прийом замовлень завершено — змінювати вже не можна. */
+function showEditClosed(edit) {
+  titleEl.textContent = t('form.editTitle');
+  app.replaceChildren(h('div', { class: 'container' },
+    h('div', { class: 'state fedit-closed' },
+      h('div', { class: 'state-ic' }, icon('lock', 26)),
+      h('h2', null, t('form.editClosedTitle')),
+      h('p', null, t('form.editClosed')),
+      h('a', { class: 'btn btn-primary', href: orderHref(edit.key) }, t('form.editView')))));
+}
+
+/** Ключ для зіставлення «номер фото в замовленні» ↔ «файл у папці»: без розширення, без урахування регістру. */
+const photoKey = (name) => String(name || '').trim().replace(/\.[a-z0-9]{2,5}$/i, '').toLowerCase();
+
+/**
+ * Чернетка зміни замовлення: позиції з сервера + мініатюри з папки групи, щоб і форма, і галерея
+ * показали вже вибрані фото. Якщо замовлення відтоді змінювали (на іншому пристрої) — чернетка нова.
+ */
+async function seedEditDraft(album, edit) {
+  const o = edit.order;
+  const key = editDraftKey(album.id, groupFolderId, o.id);
+  const base = o.editedAt || o.createdAt || '';
+  const d = loadDraft(key);
+  if (d && d.editBase === base) return;
+  const byName = new Map();
+  const byKey = new Map();
+  try {
+    const folderId = o.groupFolderId || album.driveFolderId;
+    if (folderId) (await getPhotos(folderId)).forEach((p) => {
+      byName.set(p.name, p);
+      if (!byKey.has(photoKey(p.name))) byKey.set(photoKey(p.name), p);
+    });
+  } catch (e) { /* без мініатюр — не біда */ }
+  const find = (name) => byName.get(name) || byKey.get(photoKey(name)) || null;
+  const names = [], photos = [], thumbnails = [];
+  o.items.forEach((i) => {
+    if (!i.photoNumber || names.includes(i.photoNumber)) return;
+    const p = find(i.photoNumber);
+    names.push(i.photoNumber); photos.push(p ? p.id : ''); thumbnails.push(p ? p.thumbnailLink || '' : '');
+  });
+  clearDraft(key);
+  saveDraft(key, {
+    customerName: o.clientName || '', phoneNumber: o.phone || '', comment: String(o.comment || '').replace(/<\/?p>/gi, '').trim(),
+    isFullSession: !!o.isFullSession, albumId: album.id, editBase: base,
+    orderItems: o.items.map((i) => {
+      const p = find(i.photoNumber);
+      return {
+        _id: uid(), count: i.count, photoNumber: i.photoNumber, photoId: p ? p.id : '', photoThumbnail: p ? p.thumbnailLink || '' : '',
+        photoType: i.photoType, photoSize: i.photoSize, photoFormat: i.photoFormat
+      };
+    }),
+    photos, names, thumbnails, selectedAt: Date.now()
+  });
+}
+
+function start(album, prices, edit = null) {
   const portrait = isPortraitAlbum(album);
-  const key = draftKey(album.id, groupFolderId);
+  const key = edit ? editDraftKey(album.id, groupFolderId, edit.order.id) : draftKey(album.id, groupFolderId);
+  const paidBefore = edit ? Number(edit.order.paidAmount) || 0 : 0;
+  const totalBefore = edit ? Number(edit.order.totalPrice) || 0 : 0;
   const defaultType = portrait ? TYPE_PORTRAIT : (album.types.length === 1 ? album.types[0] : '');
   const sessionAvailable = portrait && Number(prices.portretSessionPrice) > 0;
-  const closed = !album.open && !isAdminLoggedIn();
+  // змінювати оформлене замовлення дозволяє сервер (canEdit) — поки прийом відкритий
+  const closed = !edit && !album.open && !isAdminLoggedIn();
   const gk = groupKey(groupName);
   const ranges = (album.typeRanges || [])
     .map((r) => ({ gk: groupKey(r.group), from: Number(r.from), to: Number(r.to), type: r.type }))
     .filter((r) => Number.isFinite(r.from) && Number.isFinite(r.to) && album.types.includes(r.type));
 
-  document.title = `${album.title} — AZART`;
+  document.title = `${edit ? t('form.editTitle') + ' — ' : ''}${album.title} — AZART`;
   titleEl.textContent = album.title;
 
   let items = [];
@@ -104,9 +183,18 @@ function start(album, prices) {
   const sumRows = h('b', null, '0');
   const sumPhotos = h('b', null, '0');
   const sumTotal = h('span', { class: 'fsum-total-val' }, '0 ' + t('common.currency'));
+  // зміна замовлення: що було, скільки вже оплачено і яка різниця
+  const diffVal = h('b');
+  const diffLabel = h('span');
+  const diffRow = h('div', { class: 'fsum-row fsum-diff', hidden: true }, diffLabel, diffVal);
+  const editRows = edit ? [
+    h('div', { class: 'fsum-row fsum-before' }, h('span', null, t('form.sumBefore')), h('b', null, money(totalBefore))),
+    paidBefore > 0 ? h('div', { class: 'fsum-row fsum-paid' }, h('span', null, t('form.sumPaid')), h('b', null, money(paidBefore))) : null,
+    diffRow
+  ] : null;
   const discountText = h('div');
   const discountBox = h('div', { class: 'note fdiscount', role: 'status', hidden: true }, icon('gift', 20), discountText);
-  const submitLabel = h('span', null, t('form.submit'));
+  const submitLabel = h('span', null, t(edit ? 'form.saveEdit' : 'form.submit'));
   const submitBtn = h('button', { class: 'btn btn-primary btn-lg btn-block fsubmit', type: 'button', disabled: closed }, submitLabel);
 
   const rows = createRowsEditor({
@@ -134,7 +222,8 @@ function start(album, prices) {
       h('div', { class: 'fsum-row' }, h('span', null, t('form.sumRows')), sumRows),
       h('div', { class: 'fsum-row' }, h('span', null, t('form.sumPhotos')), sumPhotos),
       h('div', { class: 'fsum-line' }),
-      h('div', { class: 'fsum-total' }, h('span', null, t('form.sumTotal')), sumTotal)),
+      h('div', { class: 'fsum-total' }, h('span', null, t(edit ? 'form.sumNew' : 'form.sumTotal')), sumTotal),
+      editRows),
     discountBox,
     closed ? h('div', { class: 'note note-warn' }, icon('info', 20), h('div', null, t('form.closed'))) : null,
     submitBtn);
@@ -142,9 +231,19 @@ function start(album, prices) {
   const photoSection = h('section', { class: 'fmain', id: 'Photo' }, h('div', { class: 'fcard frows' }, rows.el), side);
 
   app.replaceChildren(h('div', { class: 'container form-wrap' },
+    edit ? editBanner() : null,
     h('section', { class: 'ftop' }, stepsCard, h('div', { class: 'fright' }, dataCard, toGalleryBtn)),
     h('hr', { class: 'form-rule' }),
     photoSection));
+
+  /** Зверху форми: що саме змінюємо і до якого часу можна. */
+  function editBanner() {
+    const o = edit.order;
+    const lines = [h('b', null, t('form.editBanner', { date: fmtDateShort(o.createdAt) }))];
+    if (album.deadline) lines.push(h('span', null, t('form.editUntil', { date: fmtDateLong(album.deadline, getLang()) })));
+    if (paidBefore > 0) lines.push(h('span', null, t('form.editPaid', { sum: formatMoney(paidBefore) })));
+    return h('div', { class: 'note note-info fedit-banner', role: 'note' }, icon('edit', 20), h('div', null, lines));
+  }
 
   // ---- відновлення чернетки ---------------------------------------------------
   function restore() {
@@ -227,6 +326,14 @@ function start(album, prices) {
     sumRows.textContent = String(filled.length);
     sumPhotos.textContent = String(res.totalPhotos);
     sumTotal.textContent = `${formatMoney(res.total)} ${t('common.currency')}`;
+    if (edit && paidBefore > 0) {
+      const diff = Math.round((res.total - paidBefore) * 100) / 100;
+      diffRow.hidden = !diff || !filled.length;
+      diffRow.classList.toggle('is-extra', diff > 0);
+      diffRow.classList.toggle('is-refund', diff < 0);
+      diffLabel.textContent = t(diff > 0 ? 'form.sumExtra' : 'form.sumRefund');
+      diffVal.textContent = money(Math.abs(diff));
+    }
 
     const msgs = [];
     if (!res.fullSession) {
@@ -323,7 +430,7 @@ function start(album, prices) {
 
   function goGallery() {
     persistNow();
-    location.href = buildUrl('gallery.html', { album: album.id, group: groupFolderId, groupName });
+    location.href = buildUrl('gallery.html', { album: album.id, group: groupFolderId, groupName, ...(edit ? { edit: edit.order.id, key: edit.key } : {}) });
   }
 
   // ---- поля клієнта ----------------------------------------------------------------
@@ -393,6 +500,12 @@ function start(album, prices) {
       }))
     };
     try {
+      if (edit) {
+        const r = await api('updateOrder', { id: edit.order.id, key: edit.key, order, requestId: reqId }, { timeout: 60000 });
+        clearDraft(key);
+        showEdited(r);
+        return;
+      }
       const r = await api('createOrder', { order, requestId: reqId }, { timeout: 60000 });
       clearDraft(key);
       showSuccess(r);
@@ -406,6 +519,45 @@ function start(album, prices) {
     }
   }
   submitBtn.addEventListener('click', submit);
+
+  /**
+   * Вибір способу оплати: карткою зараз (сторінка LiqPay) або готівкою під час отримання фото.
+   * extra — доплата за змінене оплачене замовлення (на картку йде лише різниця).
+   */
+  function payChooser({ id, key, test, extra, onCash }) {
+    const option = (cls, ic, title, sub) => h('button', { class: `paychoice ${cls}`, type: 'button' },
+      h('span', { class: 'paychoice-ic' }, icon(ic, 26)),
+      h('span', { class: 'paychoice-text' }, h('b', null, title), h('span', null, sub)));
+    const cardBtn = option('paychoice-card', 'card', t(extra ? 'pay.extraCard' : 'pay.cardNow'), t('pay.cardNowSub'));
+    const cashBtn = option('paychoice-cash', 'cash', t(extra ? 'pay.extraCash' : 'pay.cashLater'), t('pay.cashLaterSub'));
+    const status = h('p', { class: 'paychoice-status', role: 'status', 'aria-live': 'polite', hidden: true });
+    const el = h('div', { class: 'paychoice-box' },
+      h('p', { class: 'paychoice-q' }, t(extra ? 'pay.extraQuestion' : 'pay.question')),
+      h('div', { class: 'paychoice-list' }, cardBtn, cashBtn),
+      test ? h('p', { class: 'paychoice-test' }, icon('info', 16), h('span', null, t('pay.testMode'))) : null,
+      status);
+    const busy = (on) => { cardBtn.disabled = on; cashBtn.disabled = on; };
+    cardBtn.addEventListener('click', async () => {
+      busy(true);
+      status.hidden = false;
+      status.className = 'paychoice-status';
+      status.replaceChildren(h('span', { class: 'spin' }), h('span', null, t('pay.redirecting')));
+      try {
+        const res = await payByCard({ id, key });
+        if (!res.checkout) location.href = buildUrl('order.html', { id, key });     // уже оплачено
+      } catch (e) {
+        busy(false);
+        status.className = 'paychoice-status is-bad';
+        status.replaceChildren(h('span', null, errorText(e)));
+      }
+    });
+    cashBtn.addEventListener('click', async () => {
+      busy(true);
+      await chooseCash({ id, key });
+      onCash();
+    });
+    return { el, focus: () => cardBtn.focus() };
+  }
 
   function showSuccess(r) {
     const viewHref = buildUrl('order.html', { id: r.id, key: r.secret });
@@ -424,45 +576,65 @@ function start(album, prices) {
     }
 
     // вибір способу оплати: карткою зараз (сторінка LiqPay) або готівкою пізніше (без переходу)
-    const option = (cls, ic, title, sub) => h('button', { class: `paychoice ${cls}`, type: 'button' },
-      h('span', { class: 'paychoice-ic' }, icon(ic, 26)),
-      h('span', { class: 'paychoice-text' }, h('b', null, title), h('span', null, sub)));
-    const cardBtn = option('paychoice-card', 'card', t('pay.cardNow'), t('pay.cardNowSub'));
-    const cashBtn = option('paychoice-cash', 'cash', t('pay.cashLater'), t('pay.cashLaterSub'));
-    const status = h('p', { class: 'paychoice-status', role: 'status', 'aria-live': 'polite', hidden: true });
-    const choice = h('div', { class: 'paychoice-box' },
-      h('p', { class: 'paychoice-q' }, t('pay.question')),
-      h('div', { class: 'paychoice-list' }, cardBtn, cashBtn),
-      r.payments.test ? h('p', { class: 'paychoice-test' }, icon('info', 16), h('span', null, t('pay.testMode'))) : null,
-      status);
-    const body = h('div', { class: 'osuccess-body' }, sum, choice);
-    const m = openModal({ title: t('form.successTitle'), size: 'md', closable: false, className: 'osuccess osuccess-pay', body, actions: [] });
-    setTimeout(() => cardBtn.focus(), 50);
-
-    const busy = (on) => { cardBtn.disabled = on; cashBtn.disabled = on; };
-    cardBtn.addEventListener('click', async () => {
-      busy(true);
-      status.hidden = false;
-      status.className = 'paychoice-status';
-      status.replaceChildren(h('span', { class: 'spin' }), h('span', null, t('pay.redirecting')));
-      try {
-        const res = await payByCard({ id: r.id, key: r.secret });
-        if (!res.checkout) location.href = viewHref;     // уже оплачено
-      } catch (e) {
-        busy(false);
-        status.className = 'paychoice-status is-bad';
-        status.replaceChildren(h('span', null, errorText(e)));
+    let m;
+    const chooser = payChooser({
+      id: r.id, key: r.secret, test: r.payments.test, extra: false,
+      onCash: () => {
+        // далі — звичайне вікно «Замовлення оформлене», без сторінки оплати
+        body.replaceChildren(sum, h('p', { class: 'osuccess-cash' }, icon('cash', 18), h('span', null, t('pay.cashChosen'))), keep);
+        m.el.querySelector('.modal-body').after(h('div', { class: 'modal-actions' }, homeBtn, viewBtn));
+        viewBtn.focus();
       }
     });
-    cashBtn.addEventListener('click', async () => {
-      busy(true);
-      await chooseCash({ id: r.id, key: r.secret });
-      // далі — звичайне вікно «Замовлення оформлене», без сторінки оплати
-      body.replaceChildren(sum, h('p', { class: 'osuccess-cash' }, icon('cash', 18), h('span', null, t('pay.cashChosen'))), keep);
-      const actions = h('div', { class: 'modal-actions' }, homeBtn, viewBtn);
-      m.el.querySelector('.modal-body').after(actions);
-      viewBtn.focus();
+    const body = h('div', { class: 'osuccess-body' }, sum, chooser.el);
+    m = openModal({ title: t('form.successTitle'), size: 'md', closable: false, className: 'osuccess osuccess-pay', body, actions: [] });
+    setTimeout(chooser.focus, 50);
+  }
+
+  /** Зміни збережено: нова сума і, якщо замовлення вже оплачене, — доплата чи повернення різниці. */
+  function showEdited(r) {
+    const key = edit.key;
+    const viewHref = buildUrl('order.html', { id: r.id, key });
+    const viewBtn = h('a', { class: 'btn btn-primary', href: viewHref }, t('form.editView'));
+    const admin = isAdminLoggedIn();
+    const lines = [h('p', { class: 'osuccess-sum' }, t('form.editTotal', { sum: formatMoney(r.totalPrice) }))];
+    if (r.paidAmount > 0) lines.push(h('p', { class: 'osuccess-paid' }, t('form.editPaidLine', { sum: formatMoney(r.paidAmount) })));
+    const note = (cls, ic, text) => h('div', { class: `osuccess-due ${cls}` }, icon(ic, 20), h('div', null, text));
+    const finish = (extra) => openModal({
+      title: t('form.editedTitle'), size: 'md', closable: false, className: 'osuccess',
+      body: h('div', { class: 'osuccess-body' }, lines, extra), actions: [viewBtn]
     });
+
+    if (r.paidAmount > 0 && r.due < 0) {
+      finish(note('is-refund', 'undo', t('pay.refundNote', { sum: formatMoney(-r.due) })));
+      return;
+    }
+    if (r.paidAmount > 0 && r.due === 0) {
+      finish(note('is-ok', 'checkBold', t('pay.fullyPaid')));
+      return;
+    }
+    const extra = r.paidAmount > 0 && r.due > 0;
+    const cashText = () => (extra ? t('pay.extraCashChosen', { sum: formatMoney(r.due) }) : t('pay.cashChosen'));
+    if (extra) lines.push(h('p', { class: 'osuccess-extra' }, t('pay.extraDue', { sum: formatMoney(r.due) })));
+    const card = !admin && !!(r.payments && r.payments.card);
+    // готівкою вже домовились (або картка недоступна) — питати нема про що
+    if (!card || (!extra && r.method === 'cash')) {
+      if (extra && !admin) chooseCash({ id: r.id, key });
+      finish(extra || r.method === 'cash' ? note('', 'cash', cashText()) : null);
+      return;
+    }
+    let m;
+    const chooser = payChooser({
+      id: r.id, key, test: r.payments.test, extra,
+      onCash: () => {
+        body.replaceChildren(lines, note('', 'cash', cashText()));
+        m.el.querySelector('.modal-body').after(h('div', { class: 'modal-actions' }, viewBtn));
+        viewBtn.focus();
+      }
+    });
+    const body = h('div', { class: 'osuccess-body' }, lines, chooser.el);
+    m = openModal({ title: t('form.editedTitle'), size: 'md', closable: false, className: 'osuccess osuccess-pay', body, actions: [] });
+    setTimeout(chooser.focus, 50);
   }
 
   // ---- запуск -------------------------------------------------------------------------

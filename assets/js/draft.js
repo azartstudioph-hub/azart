@@ -8,6 +8,12 @@ export function draftKey(albumId, groupFolderId) {
   return groupFolderId ? `photoSelection_${albumId}_${groupFolderId}` : `photoSelection_${albumId}`;
 }
 
+/** Окрема чернетка для зміни вже оформленого замовлення (щоб не змішати з новим замовленням тієї ж групи). */
+export function editDraftKey(albumId, groupFolderId, orderId) {
+  const base = draftKey(albumId, groupFolderId);
+  return base && orderId ? `${base}_edit_${orderId}` : base;
+}
+
 const ttlMs = () => Math.max(1, CONFIG.DRAFT_TTL_MINUTES) * 60 * 1000;
 
 /** Повертає чернетку або null (прострочену видаляє). */

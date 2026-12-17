@@ -23,6 +23,17 @@ app.append(h('div', { class: 'container prt-wrap' }, back, box));
 
 const money = (n) => `${formatMoney(n, { group: false })} ${t('common.currency')}`;
 
+function payNotes(o) {
+  const due = Number(o.due) || 0;
+  const paidAmount = Number(o.paidAmount) || 0;
+  const out = [];
+  if (o.paid) out.push(h('div', { class: 'prt-paid' }, t('pay.paid')));
+  else if (paidAmount > 0) out.push(h('div', { class: 'prt-paid' }, t('print.paidPart', { sum: money(paidAmount) })));
+  if (due > 0) out.push(h('div', { class: 'prt-due' }, t(o.dueMethod === 'cash' ? 'print.extraCash' : 'print.extra', { sum: money(due) })));
+  else if (due < 0) out.push(h('div', { class: 'prt-refund' }, t('print.refund', { sum: money(-due) })));
+  return out;
+}
+
 function sheet(album, orders, showComments) {
   const grand = orders.reduce((s, o) => s + (Number(o.totalPrice) || 0), 0);
   const head = h('tr', null,
@@ -39,8 +50,9 @@ function sheet(album, orders, showComments) {
     const parity = idx % 2 === 0 ? 'is-even' : 'is-odd';
     const comment = showComments ? String(o.comment || '').trim() : '';
     const lead = [merge('prt-name', o.clientName), merge('prt-date', fmtDateShort(o.createdAt))];
-    // «Оплачено» під сумою — лише для оплачених карткою; готівка нічим не позначається
-    const sum = merge('prt-sum', [h('div', null, money(o.totalPrice)), o.paid ? h('div', { class: 'prt-paid' }, t('pay.paid')) : null]);
+    // «Оплачено» під сумою — лише для оплачених карткою; готівка нічим не позначається.
+    // Замовлення змінили після оплати: скільки сплачено, доплата (готівкою — з позначкою) або сума до повернення.
+    const sum = merge('prt-sum', [h('div', null, money(o.totalPrice)), ...payNotes(o)]);
     const blank = [merge('', null), merge('', null)];
     const blankSum = merge('', null);
     if (!o.items.length) {

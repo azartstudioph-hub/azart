@@ -12,17 +12,28 @@ function orderLink_(o) {
   return siteUrl_() + 'order.html?id=' + encodeURIComponent(o.id) + '&key=' + encodeURIComponent(o.secret || '');
 }
 
-/** Коротко про замовлення для списків: бланк, група, сума, оплата, електронні фото. */
+/** Посилання на форму зміни замовлення (поки бланк відкритий). */
+function orderEditLink_(o) {
+  var q = { album: o.albumId, group: o.groupFolderId, groupName: o.groupName, edit: o.id, key: o.secret };
+  return siteUrl_() + 'form.html?' + Object.keys(q).filter(function (k) { return q[k]; })
+    .map(function (k) { return k + '=' + encodeURIComponent(q[k]); }).join('&');
+}
+
+/** Коротко про замовлення для списків: бланк, група, сума, оплата (з доплатою чи поверненням), електронні фото. */
 function orderBrief_(o, albums, photos, archived) {
   var a = albums[o.albumId] || {};
+  var st = payState_(o);
+  var open = !archived && !!albums[o.albumId] && isOpen_(a);
   return {
     id: o.id, createdAt: o.createdAt, link: orderLink_(o),
     albumTitle: a.title || '', kindergarten: a.kindergarten || '', albumId: o.albumId,
     clientName: o.clientName, groupName: o.groupName,
     totalPhotos: Number(o.totalPhotos) || 0, totalPrice: Number(o.totalPrice) || 0,
     isFullSession: !!o.isFullSession, status: o.status || '',
-    paid: o.payStatus === 'paid', payMethod: o.payMethod || '',
-    photosLink: photos[o.id] || '', archived: !!archived, byPhone: !o.userId
+    paid: st.paid, paidAmount: st.paidAmount, due: st.due, dueMethod: st.dueMethod, payMethod: o.payMethod || '',
+    photosLink: photos[o.id] || '', archived: !!archived, byPhone: !o.userId,
+    // поки бланк відкритий, замовлення можна змінити прямо зі списку
+    editLink: open ? orderEditLink_(o) : ''
   };
 }
 
@@ -35,7 +46,9 @@ function photoLinks_() {
 
 function albumsById_() {
   var out = {};
-  readAll_(SHEETS.ALBUMS).forEach(function (a) { out[a.id] = { title: a.title, kindergarten: a.kindergarten }; });
+  readAll_(SHEETS.ALBUMS).forEach(function (a) {
+    out[a.id] = { title: a.title, kindergarten: a.kindergarten, deadline: String(a.deadline || '').slice(0, 10) };
+  });
   return out;
 }
 
@@ -80,7 +93,7 @@ function apiClientCard_(req) {
   var sum = 0, paid = 0;
   orders.forEach(function (o) {
     sum += o.totalPrice;
-    if (o.paid) paid += o.totalPrice;                       // оплачено карткою на сайті
+    paid += o.paidAmount;                                   // оплачено карткою на сайті
   });
   return {
     client: {
