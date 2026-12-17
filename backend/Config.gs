@@ -97,7 +97,11 @@ SCHEMAS[SHEETS.ORDERS] = [
   // оплата: payMethod — 'card' | 'cash' | '' (не обрано); payStatus — 'paid' | 'refunded' | ''
   ['payMethod', 's'], ['payStatus', 's'], ['paidAt', 's'], ['payRef', 's'], ['payId', 's'], ['payAmount', 'n'],
   // акаунт, з якого зроблено замовлення ('' — без входу)
-  ['userId', 's']
+  ['userId', 's'],
+  // зміни замовлення клієнтом (поки бланк відкритий): payAmount — скільки всього оплачено карткою;
+  // payPending — сума розпочатої оплати карткою (перша оплата або доплата);
+  // dueMethod — як клієнт доплатить різницю: 'cash' — готівкою при отриманні; editedAt — коли востаннє змінено
+  ['payPending', 'n'], ['dueMethod', 's'], ['editedAt', 's']
 ];
 SCHEMAS[SHEETS.ITEMS] = [
   ['id', 's'], ['orderId', 's'],

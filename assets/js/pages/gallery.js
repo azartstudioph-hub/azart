@@ -1,12 +1,12 @@
 // Галерея: вибір фото з папки Google Drive (бланк або група).
-// URL: gallery.html?album=ID[&group=FOLDER_ID&groupName=Назва]
+// URL: gallery.html?album=ID[&group=FOLDER_ID&groupName=Назва][&edit=ID_ЗАМОВЛЕННЯ&key=КЛЮЧ — зміна оформленого замовлення]
 // Вибір одразу зберігається в чернетці замовлення (localStorage), форма підхоплює його при поверненні.
 import { initTheme } from '../theme.js';
 import { t, applyI18n } from '../i18n.js';
 import { h, icon, params, buildUrl, $, clamp, store, debounce } from '../util.js';
 import { api, ApiError } from '../api.js';
 import { getPhotos, thumbUrl, fallbackThumbUrl } from '../drive.js';
-import { draftKey, loadDraft, saveDraft, clearSelection } from '../draft.js';
+import { draftKey, editDraftKey, loadDraft, saveDraft, clearSelection } from '../draft.js';
 import { openViewer } from '../viewer.js';
 import { toast } from '../modal.js';
 import { loadingState, errorState } from '../ui.js';
@@ -17,6 +17,9 @@ const q = params();
 const albumId = q.get('album') || '';
 const groupFolderId = q.get('group') || '';
 const groupName = q.get('groupName') || '';
+// зміна вже оформленого замовлення: окрема чернетка, повертаємось у форму редагування
+const editId = q.get('edit') || '';
+const editParams = editId ? { edit: editId, key: q.get('key') || '' } : {};
 
 const PHOTOS_PER_BATCH = 100;
 const GAP = 12;
@@ -40,12 +43,12 @@ async function boot() {
     root.replaceChildren(h('div', { class: 'container', style: { paddingTop: '40px' } },
       errorState(msg, boot),
       h('div', { style: { textAlign: 'center', marginTop: '10px' } },
-        h('a', { class: 'btn btn-ghost', href: buildUrl('form.html', { album: albumId, group: groupFolderId, groupName }) }, t('gallery.back')))));
+        h('a', { class: 'btn btn-ghost', href: buildUrl('form.html', { album: albumId, group: groupFolderId, groupName, ...editParams }) }, t('gallery.back')))));
   }
 }
 
 function start(album, drivePhotos) {
-  const key = draftKey(album.id, groupFolderId);
+  const key = editId ? editDraftKey(album.id, groupFolderId, editId) : draftKey(album.id, groupFolderId);
   const mq = window.matchMedia('(max-width:700px)');
 
   // ---- дані ----------------------------------------------------------------
@@ -84,7 +87,7 @@ function start(album, drivePhotos) {
   const scrollArea = h('div', { class: 'gal-scroll', id: 'scrollArea' }, grid, noResults, emptyMsg, sentinel);
   const warning = h('div', { class: 'gal-warning', role: 'status', 'aria-live': 'polite', hidden: true }, t('gallery.warn'));
 
-  const returnHref = (extra) => buildUrl('form.html', { album: album.id, group: groupFolderId, groupName, ...extra });
+  const returnHref = (extra) => buildUrl('form.html', { album: album.id, group: groupFolderId, groupName, ...editParams, ...extra });
 
   const backBtn = h('a', { class: 'gbtn gbtn-back', id: 'back', href: returnHref(), 'data-tip': t('gallery.back'), 'aria-label': t('gallery.back') },
     icon('arrowLeft', 20), h('span', { class: 'lb' }, t('gallery.back')));

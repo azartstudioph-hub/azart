@@ -34,7 +34,10 @@ function orderCard(o, admin) {
       o.hidden ? h('span', { class: 'aord-hidden', title: t('aorders.hiddenMine') }, icon('lock', 14), h('span', null, t('aorders.hiddenMine'))) : null),
     h('div', { class: 'aord-mid' },
       h('div', { class: 'aord-sum' }, money(o.totalPrice)),
-      o.paid ? h('span', { class: 'paid-badge' }, icon('checkBold', 15), h('span', null, t('pay.paid'))) : null),
+      o.paid ? h('span', { class: 'paid-badge' }, icon('checkBold', 15), h('span', null, t('pay.paid'))) : null,
+      // змінене після оплати: доплата або повернення (бачить лише адміністратор)
+      o.due > 0 ? h('span', { class: 'due-tag is-extra' }, t(o.dueMethod === 'cash' ? 'print.extraCash' : 'print.extra', { sum: money(o.due) })) : null,
+      o.due < 0 ? h('span', { class: 'due-tag is-refund' }, t('print.refund', { sum: money(-o.due) })) : null),
     h('a', { class: 'btn btn-primary btn-block aord-open', href: buildUrl('order.html', { id: o.id }) }, t('aorders.open')));
 }
 

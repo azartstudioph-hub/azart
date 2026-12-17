@@ -70,6 +70,7 @@ function routes_() { return {
   listOrders:       { fn: apiListOrders_ },
   getOrder:         { fn: apiGetOrder_ },
   createOrder:      { fn: apiCreateOrder_ },
+  updateOrder:      { fn: apiUpdateOrder_ },
   siteInfo:         { fn: apiSiteInfo_ },
   choosePayment:    { fn: apiChoosePayment_ },
   checkPayment:     { fn: apiCheckPayment_ },
@@ -384,10 +385,24 @@ function orderSummary_(o, nameMode) {
   };
 }
 
-/** Позначка «Оплачено» (картою). Показуємо лише адміністратору та власнику замовлення. */
+/**
+ * Позначка «Оплачено» (карткою) і різниця після змін замовлення. Показуємо лише адміністратору та власнику.
+ * paid — оплачено повністю; due > 0 — доплата (dueMethod 'cash' — готівкою при отриманні); due < 0 — повернути клієнту.
+ */
 function withPaid_(summary, o) {
-  summary.paid = o.payStatus === 'paid';
+  var st = payState_(o);
+  summary.paid = st.paid;
+  summary.paidAmount = st.paidAmount;
+  summary.due = st.due;
+  summary.dueMethod = st.dueMethod;
+  summary.payMethod = o.payMethod || '';
+  summary.editedAt = o.editedAt || '';
   return summary;
+}
+
+/** Чи може клієнт змінити замовлення: поки прийом замовлень за бланком відкритий (адміністратор — завжди). */
+function canEditOrder_(album, admin) {
+  return !!album && (admin || isOpen_(album));
 }
 
 function itemOut_(i) {
@@ -529,14 +544,17 @@ function apiGetOrder_(req) {
   if (full) {
     withPaid_(summary, order);
     summary.shareKey = order.secret;     // для QR-коду замовлення: посилання, що відкриває його на іншому пристрої
-    summary.payMethod = order.payMethod || '';
     summary.payments = arch ? { card: false, test: false } : paymentsInfo_(order);
     summary.photosLink = arch ? arch.photosLink : orderPhotosLink_(order.id);
+    summary.canEdit = !arch && canEditOrder_(album, admin);
   }
   if (arch) summary.archived = true;
   return {
     order: summary,
-    album: album ? { id: album.id, title: album.title, kindergarten: album.kindergarten, isPortrait: isPortraitAlbum_(album) } : null
+    album: album ? {
+      id: album.id, title: album.title, kindergarten: album.kindergarten, isPortrait: isPortraitAlbum_(album),
+      deadline: album.deadline || '', open: isOpen_(album)
+    } : null
   };
 }
 
@@ -647,6 +665,90 @@ function apiCreateOrder_(req) {
       payments: paymentsInfo_({ totalPrice: calc.total })
     };
     if (reqId) cache.put('rq:' + reqId, JSON.stringify(result), AZART.IDEMPOTENCY_TTL_SEC);
+    return result;
+  });
+}
+
+// ---------------------------------------------------------------
+// Зміна замовлення клієнтом (поки прийом замовлень за бланком відкритий)
+// ---------------------------------------------------------------
+
+/**
+ * { id, key | utoken | token, order: { clientName, phone, comment, items, isFullSession }, requestId }
+ * Група лишається та сама. Сума рахується заново; якщо замовлення вже оплачене карткою —
+ * у відповіді різниця: due > 0 — доплата (карткою зараз чи готівкою при отриманні), due < 0 — повернути при отриманні.
+ */
+function apiUpdateOrder_(req) {
+  var input = req.order;
+  if (!input || typeof input !== 'object') fail_('BAD_REQUEST', 'Порожнє замовлення');
+  var reqId = req.requestId ? String(req.requestId) : '';
+  if (reqId && !/^[\w-]{8,64}$/.test(reqId)) fail_('BAD_REQUEST', 'Некоректний requestId');
+  if (!rateLimit_('updateOrder', 90, 60)) fail_('TOO_MANY', 'Забагато запитів. Спробуйте за хвилину.');
+  var admin = isAdmin_(req.token);
+  var user = req.utoken ? currentUser_(req) : null;
+
+  return withLock_(function () {
+    var cache = CacheService.getScriptCache();
+    if (reqId) {
+      var hit = cache.get('ru:' + reqId);
+      if (hit) { var prev = JSON.parse(hit); prev.duplicate = true; return prev; }
+    }
+
+    var order = findOrderRow_(req.id);
+    if (!order) {
+      if (req.id && archiveFindOrder_(String(req.id))) fail_('CLOSED', 'Прийом замовлень за цим бланком завершено — змінити замовлення вже не можна');
+      fail_('NOT_FOUND', 'Замовлення не знайдено');
+    }
+    var owner = (!!req.key && safeEqual_(String(req.key), order.secret)) || isMyOrder_(order, user);
+    if (!owner && !admin) fail_('FORBIDDEN', 'Немає доступу до цього замовлення');
+    var album = findAlbum_(order.albumId);
+    if (!album) fail_('NOT_FOUND', 'Бланк не знайдено');
+    if (!canEditOrder_(album, admin)) fail_('CLOSED', 'Прийом замовлень за цим бланком завершено — змінити замовлення вже не можна');
+
+    // група та сама: фото обирали з її папки
+    var data = {};
+    for (var k in input) if (Object.prototype.hasOwnProperty.call(input, k)) data[k] = input[k];
+    data.groupFolderId = order.groupFolderId;
+    data.groupName = order.groupName;
+    var clean = validateOrder_(album, data);
+    clean.groupFolderId = order.groupFolderId;
+    clean.groupName = order.groupName;
+    var calc = calcOrder_(getPrices_(), album, clean.items, clean.isFullSession);
+
+    var prevTotal = Number(order.totalPrice) || 0;
+    // замовлення, оплачене до появи змін: запам'ятовуємо, скільки саме сплачено
+    if (order.payStatus === 'paid' && !(Number(order.payAmount) > 0)) order.payAmount = prevTotal;
+
+    // спершу нові позиції, потім прибираємо старі: збій посередині не лишить замовлення порожнім
+    var oldIds = {};
+    readAll_(SHEETS.ITEMS).forEach(function (i) { if (i.orderId === order.id) oldIds[i.id] = true; });
+    appendRows_(SHEETS.ITEMS, calc.items.map(function (it, i) {
+      return {
+        id: newId_(), orderId: order.id, photoNumber: it.photoNumber, photoType: it.photoType,
+        photoSize: it.photoSize, photoFormat: it.savedFormat, position: i + 1,
+        count: it.count, price: it.price
+      };
+    }));
+    deleteWhere_(SHEETS.ITEMS, function (i) { return oldIds[i.id] === true; });
+
+    order.clientName = clean.clientName;
+    order.phone = clean.phone;
+    order.comment = clean.comment;
+    order.totalPrice = calc.total;
+    order.totalPhotos = calc.totalPhotos;
+    order.isFullSession = calc.fullSession;
+    order.editedAt = iso_();
+    if (dueOf_(order) <= 0) order.dueMethod = '';
+    writeRow_(SHEETS.ORDERS, order);
+
+    var st = payState_(order);
+    var result = {
+      id: order.id, totalPrice: calc.total, totalPhotos: calc.totalPhotos, prevTotal: prevTotal,
+      gift: calc.gift, percent: calc.percent, fullSession: calc.fullSession, editedAt: order.editedAt,
+      method: order.payMethod || '', paid: st.paid, paidAmount: st.paidAmount, due: st.due, dueMethod: st.dueMethod,
+      payments: paymentsInfo_(order)
+    };
+    if (reqId) cache.put('ru:' + reqId, JSON.stringify(result), AZART.IDEMPOTENCY_TTL_SEC);
     return result;
   });
 }

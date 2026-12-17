@@ -9,6 +9,9 @@
  *     (server_url → doPost) і повертає клієнта на сторінку замовлення (result_url).
  *  3. Сторінка замовлення додатково питає checkPayment: сервер сам запитує статус у LiqPay.
  *     Тож оплата позначиться, навіть якщо повідомлення від LiqPay загубилось.
+ *  4. Клієнт змінив оплачене замовлення (поки бланк відкритий): payAmount — скільки вже сплачено.
+ *     Сума зросла — доплата карткою (той самий шлях, лише на різницю) або готівкою при отриманні (dueMethod).
+ *     Сума зменшилась — різницю повертають при отриманні фото; це видно на сторінці замовлення та в бланку.
  *
  * Ключі зберігаються лише у Script properties (LIQPAY_PUBLIC_KEY, LIQPAY_PRIVATE_KEY).
  * Будь-які дані «про оплату» приймаються лише з правильним підписом LiqPay.
@@ -39,11 +42,45 @@ function cardMode_() {
   return m === 'test' || m === 'on' ? m : 'off';
 }
 
-/** Що бачить клієнт: чи можна оплатити це замовлення карткою. */
+/** Що бачить клієнт: чи можна оплатити це замовлення (або доплату) карткою. */
 function paymentsInfo_(order) {
   var mode = cardMode_();
-  var can = mode !== 'off' && (!order || (Number(order.totalPrice) > 0 && order.payStatus !== 'paid'));
+  var can = mode !== 'off' && (!order || toPay_(order) > 0);
   return { card: can, test: mode === 'test' };
+}
+
+// ---------------------------------------------------------------
+// Скільки оплачено і скільки лишилось (замовлення можна змінити після оплати)
+// ---------------------------------------------------------------
+
+function money2_(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+
+/** Скільки вже оплачено карткою. Для замовлень, оплачених до появи змін, — уся сума замовлення. */
+function paidSum_(o) {
+  if (o.payStatus !== 'paid') return 0;
+  var a = Number(o.payAmount) || 0;
+  return a > 0 ? a : (Number(o.totalPrice) || 0);
+}
+
+/** Різниця після змін оплаченого замовлення: > 0 — доплата, < 0 — повернути клієнту, 0 — розраховано. */
+function dueOf_(o) {
+  return o.payStatus === 'paid' ? money2_((Number(o.totalPrice) || 0) - paidSum_(o)) : 0;
+}
+
+/** Скільки можна оплатити карткою зараз: усе замовлення або лише доплату. */
+function toPay_(o) {
+  return o.payStatus === 'paid' ? Math.max(0, dueOf_(o)) : (Number(o.totalPrice) || 0);
+}
+
+/** Стан оплати для сторінок: paid — оплачено повністю (доплати немає). */
+function payState_(o) {
+  var due = dueOf_(o);
+  return {
+    paid: o.payStatus === 'paid' && due <= 0,
+    paidAmount: paidSum_(o),
+    due: due,
+    dueMethod: due > 0 ? String(o.dueMethod || '') : ''
+  };
 }
 
 function liqpaySign_(data) {
@@ -123,15 +160,20 @@ function applyLiqpay_(order, d) {
   var paid = LIQPAY_.PAID.indexOf(status) >= 0 || (test && status === 'sandbox');
   var refunded = LIQPAY_.REFUNDED.indexOf(status) >= 0;
   if (paid) {
-    // сума та валюта мають збігатися з тим, що порахував сервер
+    // сума та валюта мають збігатися з тим, що порахував сервер, коли готував цей платіж
     if (String(d.currency || '').toUpperCase() !== 'UAH') return false;
-    if (Math.abs(Number(d.amount) - Number(order.totalPrice)) > 0.009) return false;
-    if (order.payStatus === 'paid') return false;
+    var expect = Number(order.payPending) || 0;
+    // платіж, розпочатий до появи змін замовлення: чекаємо всю суму
+    if (!(expect > 0)) expect = order.payStatus === 'paid' ? 0 : (Number(order.totalPrice) || 0);
+    if (!(expect > 0)) return false;                 // цей платіж уже зараховано
+    if (Math.abs(Number(d.amount) - expect) > 0.009) return false;
+    order.payAmount = money2_(paidSum_(order) + expect);
     order.payStatus = 'paid';
     order.payMethod = 'card';
     order.paidAt = iso_();
     order.payId = str_(d.payment_id, 40);
-    order.payAmount = Number(d.amount) || 0;
+    order.payPending = 0;
+    if (dueOf_(order) <= 0) order.dueMethod = '';
     return true;
   }
   if (refunded && order.payStatus === 'paid') {
@@ -142,10 +184,13 @@ function applyLiqpay_(order, d) {
 }
 
 function paymentOut_(order) {
+  var st = payState_(order);
   return {
     method: order.payMethod || '',
-    paid: order.payStatus === 'paid',
+    paid: st.paid,
     paidAt: order.payStatus === 'paid' ? order.paidAt : '',
+    paidAmount: st.paidAmount, due: st.due, dueMethod: st.dueMethod,
+    total: Number(order.totalPrice) || 0,
     payments: paymentsInfo_(order)
   };
 }
@@ -166,16 +211,19 @@ function apiChoosePayment_(req) {
 
   return withLock_(function () {
     var order = orderForOwner_(req);
-    if (order.payStatus === 'paid') return paymentOut_(order);
+    var extra = order.payStatus === 'paid';          // замовлення вже оплачене — йдеться про доплату після змін
+    if (toPay_(order) <= 0) return paymentOut_(order);
 
     if (method === 'cash') {
-      if (order.payMethod !== 'cash') { order.payMethod = 'cash'; writeRow_(SHEETS.ORDERS, order); }
+      // доплату внесуть готівкою при отриманні фото — це видно на сторінці замовлення та в бланку для друку
+      if (extra) { if (order.dueMethod !== 'cash') { order.dueMethod = 'cash'; writeRow_(SHEETS.ORDERS, order); } }
+      else if (order.payMethod !== 'cash') { order.payMethod = 'cash'; writeRow_(SHEETS.ORDERS, order); }
       return paymentOut_(order);
     }
 
     var mode = cardMode_();
     if (mode === 'off') fail_('NOT_CONFIGURED', 'Оплата карткою зараз недоступна. Оберіть оплату готівкою.');
-    var amount = Number(order.totalPrice) || 0;
+    var amount = money2_(toPay_(order));
     if (amount <= 0) fail_('BAD_REQUEST', 'Сума замовлення нульова — оплачувати нічого');
     var serverUrl = liqpayServerUrl_();
     if (!serverUrl) fail_('NOT_CONFIGURED', 'Не вдалося визначити адресу сервера для LiqPay (Script properties → LIQPAY_SERVER_URL).');
@@ -185,8 +233,8 @@ function apiChoosePayment_(req) {
     var title = album ? String(album.title || '') : '';
     var kg = album ? String(album.kindergarten || '') : '';
     if (kg && title.toLowerCase().indexOf(kg.toLowerCase()) >= 0) kg = '';
-    var desc = 'За фотопослуги: ' + [shortNum_(kg, 'с'), title, shortNum_(order.groupName, 'г'), order.clientName]
-      .filter(Boolean).join(', ');
+    var desc = (extra ? 'Доплата за фотопослуги: ' : 'За фотопослуги: ') +
+      [shortNum_(kg, 'с'), title, shortNum_(order.groupName, 'г'), order.clientName].filter(Boolean).join(', ');
     var ref = order.id + '_' + Date.now().toString(36);
     var params = {
       version: 3,
@@ -203,8 +251,9 @@ function apiChoosePayment_(req) {
     if (ret) params.result_url = ret;
     if (mode === 'test') params.sandbox = 1;
 
-    order.payMethod = 'card';
+    if (!extra) order.payMethod = 'card';
     order.payRef = ref;
+    order.payPending = params.amount;                // саме цю суму чекаємо від LiqPay за цим платежем
     writeRow_(SHEETS.ORDERS, order);
 
     var data = liqpayEncode_(params);
@@ -220,7 +269,9 @@ function apiChoosePayment_(req) {
  */
 function apiCheckPayment_(req) {
   var order = orderForOwner_(req);
-  if (order.payStatus === 'paid' || !order.payRef || !liqpayKeysSet_()) return paymentOut_(order);
+  // є розпочата й ще не зарахована оплата (перша або доплата після змін)?
+  var pending = !!order.payRef && (Number(order.payPending) > 0 || order.payStatus !== 'paid');
+  if (!pending || !liqpayKeysSet_()) return paymentOut_(order);
   if (!rateLimit_('paycheck:' + order.id, 20, 60)) return paymentOut_(order);
 
   var d = liqpayStatus_(order.payRef);
