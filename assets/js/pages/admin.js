@@ -15,6 +15,7 @@ import { openNotifyModal } from '../admin/notify-modal.js';
 import { openDeliveryModal } from '../admin/delivery-modal.js';
 import { openArchiveModal, dbPercent, warnText } from '../admin/archive-modal.js';
 import { openScanner } from '../qr.js';
+import { deadlineView, otherText } from '../deadlines.js';
 import { photoAppButton } from '../admin/photo-app.js';
 
 mountLayout({ active: null, account: false });
@@ -61,10 +62,16 @@ async function openAlbum(album, btn) {
 }
 
 function deadlineLine(album) {
-  if (!album.deadline) return h('span', { class: 'adm-dl' }, t('admin.noDeadline'));
-  const date = fmtDateLong(album.deadline, getLang());
-  return h('span', { class: 'adm-dl ' + (album.open ? 'is-open' : 'is-closed') },
-    h('i', { class: 'adm-dot', 'aria-hidden': 'true' }), t(album.open ? 'admin.deadlineOpen' : 'admin.deadlineClosed', { date }));
+  // загальна дата бланка + окремі дати груп (якщо задані)
+  const dl = deadlineView(album);
+  const dot = () => h('i', { class: 'adm-dot', 'aria-hidden': 'true' });
+  const main = !album.deadline
+    ? h('span', { class: 'adm-dl' }, t('admin.noDeadline'))
+    : h('span', { class: 'adm-dl ' + (dl.open ? 'is-open' : 'is-closed') }, dot(),
+      t(dl.open ? 'admin.deadlineOpen' : 'admin.deadlineClosed', { date: fmtDateLong(album.deadline, getLang()) }));
+  if (!dl.others.length) return main;
+  return h('div', { class: 'adm-dls' }, main,
+    dl.others.map((o) => h('span', { class: 'adm-dl adm-dl-group ' + (o.open ? 'is-open' : 'is-closed') }, dot(), otherText(o))));
 }
 
 function dashboard(data) {

@@ -1,11 +1,12 @@
 // Створення / редагування бланка (порт HTML-компонента Wix «Створити бланк»).
-// Два екрани: основний (типи, розміри, формати, бонус, садок, назва, посилання на Drive, дата) та діапазони фото.
-import { h, icon, uid } from '../util.js';
-import { t, tv, plural } from '../i18n.js';
+// Три екрани: основний (типи, розміри, формати, бонус, садок, назва, посилання на Drive, дата),
+// діапазони фото та окремі дати прийому для груп.
+import { h, icon, uid, fmtDateLong } from '../util.js';
+import { t, tv, plural, getLang } from '../i18n.js';
 import { api, errorText, ApiError } from '../api.js';
 import { openModal, toast } from '../modal.js';
 import { CONFIG } from '../config.js';
-import { TYPES, SIZES, FORMATS, TYPE_PORTRAIT, parseDriveFolderId, validateTypeRanges, compareGroups } from '../domain.js';
+import { TYPES, SIZES, FORMATS, TYPE_PORTRAIT, parseDriveFolderId, validateTypeRanges, compareGroups, groupKey, cleanGroupName } from '../domain.js';
 import { getGroups, getPhotos } from '../drive.js';
 import { scanFolderPaths, rangesFromScan, typesAfterScan, mergeRanges } from '../folder-ranges.js';
 import { formatMoney } from '../pricing.js';
@@ -67,12 +68,16 @@ export function openBlankModal({ album = null, prices = {} } = {}) {
       sizes: album ? [...album.sizes] : [...SIZES],
       formats: album ? [...album.formats] : [...FORMATS],
       kindergarten: (album && album.kindergarten) || CONFIG.KINDERGARTENS[0],
-      ranges: (album && album.typeRanges ? album.typeRanges : []).map((r) => ({ _id: uid(), from: r.from, to: r.to, type: r.type, group: r.group || '' }))
+      ranges: (album && album.typeRanges ? album.typeRanges : []).map((r) => ({ _id: uid(), from: r.from, to: r.to, type: r.type, group: r.group || '' })),
+      // окремі кінцеві дати груп: [{ group, deadline }]
+      groupDeadlines: (album && album.groupDeadlines ? album.groupDeadlines : []).map((g) => ({ group: g.group, deadline: g.deadline })),
+      notifyGroups: true
     };
 
     // ---------- основний екран ----------
     const main = h('div', { class: 'bm-screen' });
     const rangesScreen = h('div', { class: 'bm-screen', hidden: true });
+    const groupsScreen = h('div', { class: 'bm-screen', hidden: true });
 
     const typeCol = checkGroup(t('blank.types'), 'type', TYPES, state.types, tv, t('blank.portraitHint'));
     const sizeCol = checkGroup(t('blank.sizes'), 'size', SIZES, state.sizes, (s) => s);
@@ -136,6 +141,13 @@ export function openBlankModal({ album = null, prices = {} } = {}) {
     });
 
     const deadlineInput = h('input', { class: 'input bm-lg', type: 'date', id: 'bm-deadline', value: album && album.deadline ? album.deadline : '' });
+    // окремі дати для груп (наприклад, групи, додані пізніше, приймають замовлення довше)
+    const groupsBtn = h('button', { class: 'btn btn-ghost btn-sm bm-gdl-btn', type: 'button' });
+    function paintGroupsBtn() {
+      const n = state.groupDeadlines.length;
+      groupsBtn.replaceChildren(icon('calendar', 16), h('span', null, n ? t('gdl.btnN', { n }) : t('gdl.btn')));
+    }
+    paintGroupsBtn();
     // новий бланк — сповістити батьків цього садочка (на сайті, Telegram, push, email)
     const notifyInput = h('input', { type: 'checkbox', id: 'bm-notify', checked: true });
     const notifyRow = editing ? null : h('label', { class: 'check bm-notify' }, notifyInput, h('span', null, t('blank.notify')));
@@ -155,8 +167,9 @@ export function openBlankModal({ album = null, prices = {} } = {}) {
           h('label', { class: 'bm-label', for: 'bm-drive' }, t('blank.drive')), driveInput,
           h('p', { class: 'bm-hint' }, t('blank.driveHint')),
           h('div', { class: 'bm-drive-row' }, driveBtn, driveStatus)),
-        h('div', { class: 'bm-field' }, h('label', { class: 'bm-label', for: 'bm-deadline' }, t('blank.deadline')), deadlineInput)),
-      notifyRow,
+        h('div', { class: 'bm-field' }, h('label', { class: 'bm-label', for: 'bm-deadline' }, t('blank.deadline')), deadlineInput,
+          h('div', { class: 'bm-gdl-row-main' }, groupsBtn, h('span', { class: 'bm-hint' }, t('gdl.btnHint'))))),
+      ...(notifyRow ? [notifyRow] : []),          // append(null) дописав би текст «null»
       submitErr,
       h('div', { class: 'bm-bar' }, rangesBtn, submitBtn));
 
@@ -323,10 +336,121 @@ export function openBlankModal({ album = null, prices = {} } = {}) {
       h('p', { class: 'bm-hint' }, t('ranges.hint')),
       rangesErr, rangesList);
 
+    // ---------- екран «Окремі дати для груп» ----------
+    // Групи беремо з папки Google Drive бланка; порожня дата — група приймає до загальної дати бланка.
+    const gdlList = h('div', { class: 'bm-gdl' });
+    const gdlStatus = h('div', { class: 'bm-gdl-status', role: 'status', 'aria-live': 'polite', hidden: true });
+    const gdlErr = h('div', { class: 'field-error bm-err', hidden: true, role: 'alert' });
+    const gdlHint = h('p', { class: 'bm-hint' });
+    const gdlSave = h('button', { class: 'btn btn-outline', type: 'button' }, t('ranges.save'));
+    const gdlCancel = h('button', { class: 'btn btn-outline-danger', type: 'button' }, t('common.cancel'));
+    const gdlAdd = h('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, icon('plus', 16), h('span', null, t('gdl.addManual')));
+    const gdlNotify = h('input', { type: 'checkbox', id: 'bm-gdl-notify', checked: state.notifyGroups });
+    const gdlNotifyRow = editing ? h('label', { class: 'check bm-notify' }, gdlNotify, h('span', null, t('gdl.notify'))) : null;
+    let gdlRows = [];
+
+    function gdlRow({ group = '', deadline = '', fromDrive = false, missing = false } = {}) {
+      const row = { group, deadline, fromDrive };
+      const date = h('input', { class: 'input', type: 'date', value: deadline, 'aria-label': t('gdl.dateFor', { group: group || '—' }) });
+      date.addEventListener('input', () => { row.deadline = date.value; gdlErr.hidden = true; });
+      const clear = h('button', { class: 'btn btn-ghost btn-sm bm-gdl-clear', type: 'button', title: t('gdl.clear'), 'aria-label': t('gdl.clear') }, icon('close', 15));
+      let name;
+      if (fromDrive || missing) {
+        name = h('div', { class: 'bm-gdl-name' }, h('b', null, group), missing ? h('span', { class: 'bm-gdl-missing' }, t('gdl.missing')) : null);
+        clear.addEventListener('click', () => {
+          if (missing) { gdlRows = gdlRows.filter((r) => r !== row); row.el.remove(); return; }
+          row.deadline = ''; date.value = '';
+        });
+      } else {
+        const input = h('input', { class: 'input', type: 'text', maxlength: '60', value: group, placeholder: t('gdl.namePh'), 'aria-label': t('ranges.group'), autocomplete: 'off' });
+        input.addEventListener('input', () => { row.group = cleanGroupName(input.value); gdlErr.hidden = true; });
+        name = h('div', { class: 'bm-gdl-name' }, input);
+        clear.addEventListener('click', () => { gdlRows = gdlRows.filter((r) => r !== row); row.el.remove(); });
+      }
+      row.el = h('div', { class: 'bm-gdl-item' + (missing ? ' is-missing' : '') }, name, date, clear);
+      return row;
+    }
+
+    async function openGroups() {
+      submitErr.hidden = true;
+      gdlErr.hidden = true;
+      gdlNotify.checked = state.notifyGroups;
+      gdlHint.textContent = deadlineInput.value
+        ? t('gdl.hint', { date: fmtDateLong(deadlineInput.value, getLang()) })
+        : t('gdl.hintNoDate');
+      gdlList.replaceChildren();
+      gdlRows = [];
+      showScreen('groups');
+      const saved = new Map(state.groupDeadlines.map((g) => [groupKey(g.group), g]));
+      const folderId = parseDriveFolderId(driveInput.value);
+      let driveGroups = [];
+      gdlStatus.hidden = false;
+      gdlStatus.className = 'bm-gdl-status';
+      if (!folderId) {
+        gdlStatus.textContent = t('gdl.noDrive');
+      } else {
+        gdlStatus.replaceChildren(h('span', { class: 'spin' }), h('span', null, t('gdl.loading')));
+        try {
+          driveGroups = (await getGroups(folderId, { fresh: true })).map((g) => g.name).sort(compareGroups);
+          gdlStatus.hidden = !!driveGroups.length;
+          if (!driveGroups.length) gdlStatus.textContent = t('gdl.noGroups');
+        } catch (e) {
+          gdlStatus.classList.add('is-bad');
+          gdlStatus.textContent = t('gdl.driveFail');
+        }
+      }
+      if (groupsScreen.hidden) return;                      // поки вантажили, адміністратор уже вийшов
+      const inDrive = new Set(driveGroups.map(groupKey));
+      driveGroups.forEach((name) => {
+        const s = saved.get(groupKey(name));
+        gdlRows.push(gdlRow({ group: name, deadline: s ? s.deadline : '', fromDrive: true }));
+      });
+      // дати груп, яких (уже або ще) немає в папці, — не губимо: їх видно, їх можна прибрати
+      state.groupDeadlines.filter((g) => !inDrive.has(groupKey(g.group)))
+        .forEach((g) => gdlRows.push(gdlRow({ ...g, missing: driveGroups.length > 0, fromDrive: false })));
+      gdlList.replaceChildren(...gdlRows.map((r) => r.el));
+    }
+
+    gdlAdd.addEventListener('click', () => {
+      const r = gdlRow();
+      gdlRows.push(r);
+      gdlList.append(r.el);
+      r.el.querySelector('input').focus();
+    });
+    gdlSave.addEventListener('click', () => {
+      const out = [];
+      const seen = new Set();
+      for (const r of gdlRows) {
+        const name = cleanGroupName(r.group);
+        if (!name && !r.deadline) continue;
+        if (!name) { showError(gdlErr, t('gdl.errName')); return; }
+        if (!r.deadline) { if (r.fromDrive) continue; showError(gdlErr, t('gdl.errDate', { group: name })); return; }
+        if (seen.has(groupKey(name))) { showError(gdlErr, t('gdl.errDup', { group: name })); return; }
+        seen.add(groupKey(name));
+        out.push({ group: name, deadline: r.deadline });
+      }
+      state.groupDeadlines = out;
+      state.notifyGroups = gdlNotify.checked;
+      paintGroupsBtn();
+      showScreen('main');
+    });
+    gdlCancel.addEventListener('click', () => showScreen('main'));
+    groupsBtn.addEventListener('click', openGroups);
+
+    groupsScreen.append(
+      h('div', { class: 'bm-ranges-top' }, h('div', { class: 'bm-ranges-actions' }, gdlSave, gdlCancel)),
+      gdlHint, gdlStatus, gdlErr,
+      h('div', { class: 'bm-gdl-head' }, h('span', null, t('ranges.group')), h('span', null, t('gdl.date'))),
+      gdlList,
+      h('div', { class: 'bm-gdl-foot' }, gdlAdd),
+      ...(gdlNotifyRow ? [gdlNotifyRow] : []));
+
     function showScreen(name) {
       main.hidden = name !== 'main';
       rangesScreen.hidden = name !== 'ranges';
-      m.el.querySelector('.modal-title').textContent = name === 'ranges' ? t('ranges.title') : t(editing ? 'blank.titleEdit' : 'blank.titleCreate');
+      groupsScreen.hidden = name !== 'groups';
+      m.el.querySelector('.modal-title').textContent = name === 'ranges' ? t('ranges.title')
+        : name === 'groups' ? t('gdl.title') : t(editing ? 'blank.titleEdit' : 'blank.titleCreate');
       m.el.scrollTop = 0;
     }
 
@@ -389,10 +513,15 @@ export function openBlankModal({ album = null, prices = {} } = {}) {
           title, kindergarten: state.kindergarten, deadline: deadlineInput.value || '',
           driveFolderId: folder, types: state.types, sizes: state.sizes, formats: state.formats,
           discountEnabled: discountInput.checked,
+          groupDeadlines: state.groupDeadlines,
           typeRanges: state.ranges.filter((r) => r.from !== null && r.to !== null && r.type).map((r) => ({ from: r.from, to: r.to, type: r.type, group: r.group || '' }))
         };
-        const r = await api('saveAlbum', { album: payload, notify: !editing && notifyInput.checked }, { retries: 0 });
+        const r = await api('saveAlbum', {
+          album: payload, notify: !editing && notifyInput.checked,
+          notifyGroups: editing && state.notifyGroups && state.groupDeadlines.length > 0
+        }, { retries: 0 });
         if (r.notified) toast(t('blank.notified', { n: r.notified }), 'success');
+        if (r.groupNotified) toast(t('gdl.notified', { n: r.groupNotified }), 'success');
         else if (r.notifyDisabled) toast(t('blank.notifyOff'), 'info', 6000);
         result = r.album;
         m.close('saved');
@@ -412,7 +541,7 @@ export function openBlankModal({ album = null, prices = {} } = {}) {
 
     const m = openModal({
       title: t(editing ? 'blank.titleEdit' : 'blank.titleCreate'),
-      body: h('div', { class: 'bm' }, main, rangesScreen), size: 'xl', className: 'bm-modal',
+      body: h('div', { class: 'bm' }, main, rangesScreen, groupsScreen), size: 'xl', className: 'bm-modal',
       onClose: () => resolve(result)
     });
   });

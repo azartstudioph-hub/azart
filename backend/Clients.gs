@@ -23,7 +23,7 @@ function orderEditLink_(o) {
 function orderBrief_(o, albums, photos, archived) {
   var a = albums[o.albumId] || {};
   var st = payState_(o);
-  var open = !archived && !!albums[o.albumId] && isOpen_(a);
+  var open = !archived && !!albums[o.albumId] && isOpenFor_(a, o.groupName);    // у групи може бути своя дата
   return {
     id: o.id, createdAt: o.createdAt, link: orderLink_(o),
     albumTitle: a.title || '', kindergarten: a.kindergarten || '', albumId: o.albumId,
@@ -47,7 +47,10 @@ function photoLinks_() {
 function albumsById_() {
   var out = {};
   readAll_(SHEETS.ALBUMS).forEach(function (a) {
-    out[a.id] = { title: a.title, kindergarten: a.kindergarten, deadline: String(a.deadline || '').slice(0, 10) };
+    out[a.id] = {
+      title: a.title, kindergarten: a.kindergarten, deadline: String(a.deadline || '').slice(0, 10),
+      groupDeadlines: cleanGroupDeadlines_(a.groupDeadlines)
+    };
   });
   return out;
 }

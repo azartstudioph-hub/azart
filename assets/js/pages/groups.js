@@ -9,6 +9,7 @@ import { toast } from '../modal.js';
 import { CONFIG } from '../config.js';
 import { compareGroups, groupKey, cleanGroupName } from '../domain.js';
 import { fileToJpegBase64 } from '../image.js';
+import { groupDeadline, isDateOpen, dateText } from '../deadlines.js';
 
 mountLayout({ active: null });
 
@@ -69,10 +70,22 @@ function groupCard(album, g, photos, counts, state) {
     upload = [btn, input];
   }
 
-  return h('article', { class: 'gcard' },
+  // у бланку є окремі дати груп — показуємо дату кожної; закриту групу не відкриваємо для нового замовлення
+  let dlLine = null, closed = false;
+  if ((album.groupDeadlines || []).length) {
+    const d = groupDeadline(album, g.name);
+    const open = isDateOpen(album, d);
+    closed = !open && intent === 'create' && !isAdminLoggedIn();
+    dlLine = h('div', { class: 'gcard-dl ' + (open ? 'is-open' : 'is-closed') }, icon('calendar', 15),
+      h('span', null, d ? t(open ? 'blanks.deadline' : 'blanks.deadlineClosed', { date: dateText(d) }) : t('blanks.noDeadline')));
+  }
+  return h('article', { class: 'gcard' + (closed ? ' is-closed' : '') },
     h('div', { class: 'gcard-top' }, h('h2', { class: 'gcard-title' }, g.name), upload),
     admin ? h('div', { class: 'gcard-media' }, img, placeholder) : (photos[key] ? h('div', { class: 'gcard-media' }, img) : null),
-    h('a', { class: 'btn btn-primary btn-block gcard-open', href: openUrl(album, g) }, t('common.open')),
+    dlLine,
+    closed
+      ? h('button', { class: 'btn btn-primary btn-block gcard-open', type: 'button', disabled: true }, t('groups.closed'))
+      : h('a', { class: 'btn btn-primary btn-block gcard-open', href: openUrl(album, g) }, t('common.open')),
     count);
 }
 

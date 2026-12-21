@@ -232,7 +232,7 @@ function lastOrderDays_(orders) {
  */
 function archiveReady_(album, lastOrderDay) {
   var today = todayKyiv_();
-  var deadline = String(album.deadline || '').slice(0, 10);
+  var deadline = lastDeadline_(album);              // найпізніша серед груп (у групи може бути своя дата)
   var last = [deadline, String(lastOrderDay || ''), String(album.createdAt || '').slice(0, 10)]
     .filter(Boolean).sort().pop() || today;
   var idle = Math.max(dayNum_(today) - dayNum_(last), 0);
@@ -350,7 +350,7 @@ function apiArchiveList_() {
       readAll_(SHEETS.ORDERS).forEach(function (o) { counts[o.albumId] = (counts[o.albumId] || 0) + 1; });
       readAll_(SHEETS.ALBUMS).forEach(function (a) {
         albums.push({
-          id: a.id, title: a.title, kindergarten: a.kindergarten, deadline: a.deadline,
+          id: a.id, title: a.title, kindergarten: a.kindergarten, deadline: lastDeadline_(albumFromRow_(a)),
           archivedAt: a.archivedAt, createdAt: a.createdAt, orderCount: counts[a.id] || 0, file: ss.getId()
         });
       });

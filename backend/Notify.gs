@@ -193,16 +193,84 @@ function notifyUsers_(users, n, opts) {
   return rows.length;
 }
 
-/** Новий бланк — батькам цього садочка (якщо прийом замовлень відкритий). */
+/** Новий бланк — батькам цього садочка (якщо прийом замовлень відкритий). Кожному — дата його групи. */
 function notifyNewAlbum_(album) {
   if (!album || !isOpen_(album)) return 0;
-  var users = allUsers_().filter(function (u) { return u.kindergarten === album.kindergarten; });
-  var body = 'Відкрито прийом замовлень для ' + kgLabel_(album.kindergarten) + '.';
-  if (album.deadline) body += ' Замовлення приймаються до ' + dateUk_(album.deadline) + '.';
-  return notifyUsers_(users, {
-    type: 'blank', pref: 'blank', title: 'Новий бланк: ' + album.title, body: body,
-    link: 'orders.html', key: 'new:' + album.id
+  var by = {};
+  allUsers_().forEach(function (u) {
+    if (u.kindergarten !== album.kindergarten) return;
+    var d = userDeadline_(album, u);
+    if (!dateOpen_(d)) return;                         // у групи цього користувача прийом уже завершено
+    (by[d] = by[d] || []).push(u);
   });
+  var sent = 0;
+  Object.keys(by).forEach(function (d) {
+    var body = 'Відкрито прийом замовлень для ' + kgLabel_(album.kindergarten) + '.';
+    if (d) body += ' Замовлення приймаються до ' + dateUk_(d) + '.';
+    sent += notifyUsers_(by[d], {
+      type: 'blank', pref: 'blank', title: 'Новий бланк: ' + album.title, body: body,
+      link: 'orders.html', key: 'new:' + album.id
+    });
+  });
+  return sent;
+}
+
+/** Номер групи з назви папки: «Група 5», «5 група», «група №5 Сонечко», «5» → 5; інакше 0 (як groupNo на сайті). */
+function groupNo_(name) {
+  var s = String(name || '');
+  var m = s.match(/груп[аи]\D{0,4}(\d{1,2})(?!\d)/i) || s.match(/(?:^|\D)(\d{1,2})\s*-?\s*(?:а\s*)?груп/i) ||
+    s.match(/^\D*?(\d{1,2})\D*$/);
+  return m ? Number(m[1]) : 0;
+}
+
+/** Кінцева дата для батьків: окрема дата їхньої групи (за номером групи з профілю) або загальна дата бланка. */
+function userDeadline_(album, user) {
+  var n = /^\d{1,2}$/.test(String(user.groupName || '')) ? Number(user.groupName) : 0;
+  if (n) {
+    var found = (album.groupDeadlines || []).filter(function (g) { return groupNo_(g.group) === n; });
+    if (found.length === 1) return found[0].deadline;
+  }
+  return String(album.deadline || '').slice(0, 10);
+}
+
+/** Хто вже замовив у бланку (акаунт або телефон) — тим не нагадуємо. */
+function orderedIn_(albumId, orders) {
+  var ordered = {};
+  orders.forEach(function (o) {
+    if (o.albumId !== albumId) return;
+    if (o.userId) ordered['u:' + o.userId] = true;
+    var p = normPhone_(o.phone);
+    if (p) ordered['p:' + p] = true;
+  });
+  return function (u) { return !!(ordered['u:' + u.id] || (u.phone && ordered['p:' + u.phone])); };
+}
+
+/**
+ * Адміністратор задав чи змінив окрему дату для групи (наприклад, додав пізніше групи 5–7) —
+ * повідомити батьків цих груп, які ще не замовили. before — окремі дати до збереження.
+ */
+function notifyGroupDeadlines_(album, before) {
+  var old = {};
+  (before || []).forEach(function (g) { old[groupKey_(g.group)] = g.deadline; });
+  var changed = (album.groupDeadlines || []).filter(function (g) {
+    return old[groupKey_(g.group)] !== g.deadline && dateOpen_(g.deadline) && groupNo_(g.group);
+  });
+  if (!changed.length) return 0;
+  var users = allUsers_();
+  var ordered = orderedIn_(album.id, readAll_(SHEETS.ORDERS));
+  var sent = 0;
+  changed.forEach(function (g) {
+    var n = groupNo_(g.group);
+    var to = users.filter(function (u) {
+      return u.kindergarten === album.kindergarten && String(u.groupName) === String(n) && !ordered(u);
+    });
+    sent += notifyUsers_(to, {
+      type: 'blank', pref: 'blank', title: 'Прийом замовлень: ' + album.title,
+      body: 'Для групи ' + n + ' замовлення приймаються до ' + dateUk_(g.deadline) + '.',
+      link: 'blanks.html?album=' + album.id, key: 'gdl:' + album.id + ':' + n + ':' + g.deadline
+    });
+  });
+  return sent;
 }
 
 function kgLabel_(kg) {
@@ -236,32 +304,34 @@ function deadlineReminders_() {
   if (!notifyTypeOn_('dl3') && !notifyTypeOn_('dl0')) return 0;
   var albums = readAll_(SHEETS.ALBUMS).map(albumFromRow_);
   var users = null, orders = null, sent = 0;
+  var soon = function (d) { var x = d ? daysBetween_(today, d) : -1; return x >= 0 && x <= 3; };
   albums.forEach(function (a) {
     if (!a.deadline) return;
-    var days = daysBetween_(today, String(a.deadline).slice(0, 10));
-    if (days < 0 || days > 3) return;
+    // у груп може бути своя дата: нагадуємо кожному за датою його групи
+    if (!soon(a.deadline) && !(a.groupDeadlines || []).some(function (g) { return soon(g.deadline); })) return;
     if (!users) {
       users = allUsers_();
       orders = readAll_(SHEETS.ORDERS);
     }
     // хто вже замовив у цьому бланку — тому не нагадуємо
-    var ordered = {};
-    orders.forEach(function (o) {
-      if (o.albumId !== a.id) return;
-      if (o.userId) ordered['u:' + o.userId] = true;
-      var p = normPhone_(o.phone);
-      if (p) ordered['p:' + p] = true;
+    var ordered = orderedIn_(a.id, orders);
+    var by = {};
+    users.forEach(function (u) {
+      if (u.kindergarten !== a.kindergarten || ordered(u)) return;
+      var d = userDeadline_(a, u);
+      if (soon(d)) (by[d] = by[d] || []).push(u);
     });
-    var to = users.filter(function (u) {
-      return u.kindergarten === a.kindergarten && !ordered['u:' + u.id] && !(u.phone && ordered['p:' + u.phone]);
+    Object.keys(by).forEach(function (d) {
+      var days = daysBetween_(today, d);
+      var tail = d === a.deadline ? '' : ':' + d;          // окрема дата групи — окреме нагадування
+      var n = days === 0
+        ? { title: 'Сьогодні останній день прийому замовлень', body: '«' + a.title + '» — встигніть оформити замовлення сьогодні.', key: 'dl0:' + a.id + tail }
+        : { title: 'Скоро кінець прийому замовлень', body: '«' + a.title + '» — замовлення приймаються до ' + dateUk_(d) + '. ' + (days === 1 ? 'Лишився ' : 'Лишилось ') + daysWord_(days) + '.', key: 'dl3:' + a.id + tail };
+      n.type = 'deadline';
+      n.pref = days === 0 ? 'dl0' : 'dl3';
+      n.link = 'orders.html';
+      sent += notifyUsers_(by[d], n, { deliver: false });
     });
-    var n = days === 0
-      ? { title: 'Сьогодні останній день прийому замовлень', body: '«' + a.title + '» — встигніть оформити замовлення сьогодні.', key: 'dl0:' + a.id }
-      : { title: 'Скоро кінець прийому замовлень', body: '«' + a.title + '» — замовлення приймаються до ' + dateUk_(a.deadline) + '. ' + (days === 1 ? 'Лишився ' : 'Лишилось ') + daysWord_(days) + '.', key: 'dl3:' + a.id };
-    n.type = 'deadline';
-    n.pref = days === 0 ? 'dl0' : 'dl3';
-    n.link = 'orders.html';
-    sent += notifyUsers_(to, n, { deliver: false });
   });
   return sent;
 }

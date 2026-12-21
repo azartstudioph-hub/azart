@@ -1,7 +1,7 @@
 // Сторінка садочка: список бланків (свят). intent=create → створення замовлення, intent=view → перегляд.
 import { mountLayout } from '../layout.js';
-import { t, getLang } from '../i18n.js';
-import { h, icon, params, buildUrl, fmtDateLong, $ } from '../util.js';
+import { t } from '../i18n.js';
+import { h, icon, params, buildUrl, $ } from '../util.js';
 import { api, errorText } from '../api.js';
 import { loadInto } from '../ui.js';
 import { albumTarget } from '../order-nav.js';
@@ -9,6 +9,7 @@ import { getUser } from '../session.js';
 import { toast } from '../modal.js';
 import { CONFIG } from '../config.js';
 import { qrTile } from '../qr.js';
+import { deadlineView, otherText, dateText } from '../deadlines.js';
 
 mountLayout({ active: 'orders' });
 
@@ -32,10 +33,12 @@ const intent = q.get('intent') === 'view' ? 'view' : 'create';
 document.title = `${sad} — AZART`;
 
 function albumCard(album) {
-  const closed = !album.open;
-  const blocked = closed && intent === 'create';
-  const deadlineText = album.deadline
-    ? t(closed ? 'blanks.deadlineClosed' : 'blanks.deadline', { date: fmtDateLong(album.deadline, getLang()) })
+  // батькам із профілем — дата їхньої групи; іншим — загальна дата й окремі дати груп
+  const dl = deadlineView(album);
+  const closed = dl.own ? !dl.open : !album.open;
+  const blocked = !album.open && intent === 'create';
+  const deadlineText = dl.date
+    ? t(dl.open ? 'blanks.deadline' : 'blanks.deadlineClosed', { date: dateText(dl.date) })
     : t('blanks.noDeadline');
   const tip = t(closed ? 'blanks.statusClosed' : 'blanks.statusOpen');
   const btn = h('button', { class: 'btn btn-dark btn-block bcard-open', type: 'button', disabled: blocked }, t('common.open'));
@@ -60,7 +63,11 @@ function albumCard(album) {
   return h('article', { class: 'bcard' },
     h('span', { class: 'bdot ' + (closed ? 'is-closed' : 'is-open'), role: 'img', tabindex: '0', 'aria-label': tip, title: tip }),
     h('h2', { class: 'bcard-title' }, album.title),
-    h('div', { class: 'bcard-deadline' }, icon('calendar', 18), h('span', null, deadlineText)),
+    h('div', { class: 'bcard-deadline' + (dl.others.length ? ' has-groups' : '') }, icon('calendar', 18),
+      h('div', { class: 'bcard-dl-text' }, h('span', null, deadlineText),
+        // окремі дати груп, що відрізняються від загальної (наприклад, групи, додані пізніше)
+        dl.others.length ? h('ul', { class: 'bcard-groups-dl' },
+          dl.others.map((o) => h('li', { class: o.open ? 'is-open' : 'is-closed' }, otherText(o)))) : null)),
     h('div', { class: 'bcard-foot' }, btn, qr));
 }
 
