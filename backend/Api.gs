@@ -112,6 +112,13 @@ function routes_() { return {
   adminNotifyDelete:    { fn: apiAdminNotifyDelete_, admin: true },
   adminNotifyConfig:    { fn: apiAdminNotifyConfig_, admin: true },
   adminSetNotifyConfig: { fn: apiAdminSetNotifyConfig_, admin: true },
+  // сповіщення самому адміністратору (напередодні кінця прийому — по групах)
+  adminAlerts:          { fn: apiAdminAlerts_, admin: true },
+  adminSetAlerts:       { fn: apiAdminSetAlerts_, admin: true },
+  adminTgLink:          { fn: apiAdminTgLink_, admin: true },
+  adminTgCheck:         { fn: apiAdminTgCheck_, admin: true },
+  adminTgUnlink:        { fn: apiAdminTgUnlink_, admin: true },
+  adminAlertTest:       { fn: apiAdminAlertTest_, admin: true },
   uploadGroupPhoto: { fn: apiUploadGroupPhoto_, admin: true },
   exportData:       { fn: apiExportData_, admin: true },
   importData:       { fn: apiImportData_, admin: true },

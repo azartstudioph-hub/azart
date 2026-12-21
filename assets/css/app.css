@@ -1984,3 +1984,9 @@ html.qr-open, html.qr-open body { overflow: hidden; }
   .bm-gdl-item { grid-template-columns: minmax(0, 1fr) 38px; }
   .bm-gdl-item .bm-gdl-name { grid-column: 1 / -1; }
 }
+
+/* ---------- Адміністратор: «Сповіщення» → «Для мене» ---------- */
+.aal-sub { margin: 18px 0 2px; font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.aal-sub.is-off, .aal .ntf-rows.is-off { opacity: .5; }
+.aal-foot { display: flex; justify-content: flex-start; margin-top: 14px; }
+.aal-test { gap: 6px; }

@@ -5,6 +5,7 @@
  *  • Власні повідомлення адміністратора: усім, садочку, групі або одній людині (аркуш Broadcasts).
  *  • Фільтри типів: адміністратор вимикає автоматичні типи для всіх, батьки — для себе.
  *  • Дублювання: Telegram-бот, push від браузера (Web Push), email.
+ *  • Адміністратору: напередодні кінця прийому — окремо про кожну групу (лист і Telegram, adminDeadlineAlerts_).
  *  • Події: новий бланк садочка; нагадування за 3 дні й в останній день прийому замовлень
  *    (щоденний тригер dailyNotifications, ставить setup()); тип 'photos' — посилання на електронні фото (Photos.gs)
  *    «посилання на електронні фото».
@@ -336,6 +337,246 @@ function deadlineReminders_() {
   return sent;
 }
 
+// ---------------------------------------------------------------
+// Сповіщення адміністратору: напередодні кінця прийому — окремо для кожної групи
+// ---------------------------------------------------------------
+// Батьки отримують нагадування своєї групи, а адміністратору зручно бачити всі групи:
+// щодня (тригер dailyNotifications) для кожної групи, у якої завтра останній день прийому,
+// приходить окреме повідомлення — скільки замовлень і скільки батьків ще не замовили.
+// Канали: лист на адреси адміністраторів і Telegram (чати, підключені в адмінці).
+
+var ADMIN_ALERT = {
+  PROP_DL: 'ADMIN_ALERT_DL',          // 'off' — не надсилати
+  PROP_EMAIL: 'ADMIN_ALERT_EMAIL',    // 'off' — без листів (лише Telegram)
+  PROP_TG: 'ADMIN_TG_CHATS',          // [{ chat, name }] — підключені чати адміністратора
+  PROP_TG_CODE: 'ADMIN_TG_CODE',      // 'КОД|до коли (мс)' — одноразовий код прив'язки
+  PROP_SENT: 'ADMIN_ALERT_SENT',      // { 'бланк|група|дата': день надсилання } — щоб не дублювати
+  KEEP_DAYS: 14
+};
+
+function adminTgChats_() {
+  try {
+    var a = JSON.parse(prop_(ADMIN_ALERT.PROP_TG) || '[]');
+    return Array.isArray(a) ? a.filter(function (x) { return x && x.chat; }) : [];
+  } catch (e) { return []; }
+}
+
+function setAdminTgChats_(list) { setProp_(ADMIN_ALERT.PROP_TG, JSON.stringify(list || [])); }
+
+function dropAdminChat_(chat) {
+  var list = adminTgChats_();
+  var left = list.filter(function (c) { return String(c.chat) !== String(chat); });
+  if (left.length !== list.length) setAdminTgChats_(left);
+  return list.length - left.length;
+}
+
+function adminAlertsOut_() {
+  return {
+    deadlines: prop_(ADMIN_ALERT.PROP_DL) !== 'off',
+    email: prop_(ADMIN_ALERT.PROP_EMAIL) !== 'off',
+    emails: adminEmails_(),
+    telegram: !!prop_(PROPS.TELEGRAM_BOT_TOKEN),
+    tg: adminTgChats_().map(function (c) { return { name: c.name || '' }; })
+  };
+}
+
+/** Чи є куди надсилати адміністратору. */
+function adminHasChannel_() {
+  return (!!prop_(PROPS.TELEGRAM_BOT_TOKEN) && adminTgChats_().length > 0) ||
+    (prop_(ADMIN_ALERT.PROP_EMAIL) !== 'off' && adminEmails_().length > 0);
+}
+
+/** Одне повідомлення адміністратору: { title, lines: [...], link, button } → { tg, mail }. */
+function adminSend_(n) {
+  var out = { tg: 0, mail: 0 };
+  var url = absLink_(n.link || 'admin.html');
+  if (prop_(PROPS.TELEGRAM_BOT_TOKEN)) {
+    adminTgChats_().forEach(function (c) {
+      var p = { chat_id: c.chat, text: '<b>' + escHtml_(n.title) + '</b>\n' + n.lines.map(escHtml_).join('\n'), parse_mode: 'HTML', disable_web_page_preview: true };
+      if (/^https:\/\//.test(url)) p.reply_markup = { inline_keyboard: [[{ text: n.button || 'Відкрити', url: url }]] };
+      try {
+        var r = tgApi_('sendMessage', p);
+        if (r.ok) out.tg++;
+        else if (r.status === 403) dropAdminChat_(c.chat);          // бота заблокували
+      } catch (e) { console.error('Telegram адміністратору: ' + (e && e.message)); }
+    });
+  }
+  var to = prop_(ADMIN_ALERT.PROP_EMAIL) !== 'off' ? adminEmails_() : [];
+  if (to.length) {
+    var left = 0;
+    try { left = MailApp.getRemainingDailyQuota(); } catch (e) { left = 0; }
+    if (left > NOTIFY.MAIL_RESERVE) {
+      try {
+        MailApp.sendEmail({
+          to: to.join(','), subject: 'AZART: ' + n.title, name: 'AZART',
+          body: n.lines.join('\n') + '\n\n' + url,
+          htmlBody: '<p><b>' + escHtml_(n.title) + '</b></p>' + n.lines.map(function (l) { return '<p>' + escHtml_(l) + '</p>'; }).join('') +
+            '<p><a href="' + escHtml_(url) + '" style="display:inline-block;padding:10px 18px;background:#2266f2;color:#fff;border-radius:10px;text-decoration:none">' + escHtml_(n.button || 'Відкрити') + '</a></p>'
+        });
+        out.mail = to.length;
+      } catch (e) { console.error('Лист адміністратору не надіслано: ' + (e && e.message)); }
+    }
+  }
+  return out;
+}
+
+function addDaysYmd_(ymd, n) {
+  var d = new Date(Date.UTC(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10)) + n * 86400000);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Групи бланка: підпапки на Google Диску (якщо потрібні всі групи), а також групи із замовлень
+ * і з окремих дат — щоб не пропустити групу, якої вже чи ще немає в папці.
+ */
+function adminAlbumGroups_(a, orders, withDrive) {
+  var list = [], seen = {};
+  var add = function (name, id) {
+    name = cleanGroupName_(name);
+    var k = groupKey_(name);
+    if (seen[k]) { if (id && !seen[k].id) seen[k].id = id; return; }
+    seen[k] = { name: name, id: id || '' };
+    list.push(seen[k]);
+  };
+  if (withDrive && a.driveFolderId) {
+    try {
+      (driveChildren_([a.driveFolderId], 'folders')[a.driveFolderId] || []).forEach(function (f) { add(f.name, f.id); });
+    } catch (e) { console.warn('Групи бланка «' + a.title + '» з Диска: ' + (e && e.message)); }
+  }
+  orders.forEach(function (o) { if (o.albumId === a.id) add(o.groupName || '', o.groupFolderId); });
+  (a.groupDeadlines || []).forEach(function (g) { add(g.group, ''); });
+  // замовлення без групи — лише якщо в бланку взагалі немає груп
+  if (list.length > 1) list = list.filter(function (g) { return g.name; });
+  return list.sort(function (x, y) {
+    var nx = groupNo_(x.name) || 999, ny = groupNo_(y.name) || 999;
+    return nx - ny || String(x.name).localeCompare(String(y.name), 'uk');
+  });
+}
+
+/** Текст повідомлення про одну групу. */
+function adminGroupAlert_(a, g, d, isToday, orders, users) {
+  var mine = orders.filter(function (o) {
+    return o.albumId === a.id && (g.id ? o.groupFolderId === g.id || groupKey_(o.groupName) === groupKey_(g.name) : groupKey_(o.groupName) === groupKey_(g.name));
+  });
+  var sum = mine.reduce(function (s, o) { return s + (Number(o.totalPrice) || 0); }, 0);
+  var who = g.name ? ' · ' + g.name : '';
+  var lines = [
+    (a.kindergarten || '') + who + '. Замовлення приймаються до ' + dateUk_(d) + ' включно — ' +
+      (isToday ? 'сьогодні' : 'завтра') + ' останній день.',
+    mine.length ? 'Замовлень у групі: ' + mine.length + ' на ' + formatUah_(sum) + ' грн.' : 'Замовлень у групі поки немає.'
+  ];
+  var n = groupNo_(g.name);
+  if (n) {
+    var ordered = orderedIn_(a.id, orders);
+    var parents = users.filter(function (u) { return u.status !== 'blocked' && u.kindergarten === a.kindergarten && String(u.groupName) === String(n); });
+    var waiting = parents.filter(function (u) { return !ordered(u); }).length;
+    if (parents.length) lines.push('Батьків цієї групи з акаунтом на сайті: ' + parents.length + ', ще не замовили: ' + waiting + '.');
+  }
+  var link = g.id
+    ? 'album-orders.html?album=' + encodeURIComponent(a.id) + '&group=' + encodeURIComponent(g.id) + '&groupName=' + encodeURIComponent(g.name)
+    : 'album-orders.html?album=' + encodeURIComponent(a.id);
+  return {
+    title: '«' + a.title + '»' + (g.name ? ' — ' + g.name : '') + ': ' + (isToday ? 'сьогодні' : 'завтра') + ' останній день прийому',
+    lines: lines, link: link, button: 'Замовлення групи'
+  };
+}
+
+function formatUah_(n) {
+  var s = String(Math.round((Number(n) || 0) * 100) / 100);
+  var parts = s.split('.');
+  parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  return parts.join(',');
+}
+
+function adminSentMap_(today) {
+  var map = {};
+  try { map = JSON.parse(prop_(ADMIN_ALERT.PROP_SENT) || '{}') || {}; } catch (e) { map = {}; }
+  var cutoff = addDaysYmd_(today, -ADMIN_ALERT.KEEP_DAYS);
+  Object.keys(map).forEach(function (k) { if (!(map[k] >= cutoff)) delete map[k]; });
+  return map;
+}
+
+/**
+ * Щоденно: для кожної групи, у якої завтра останній день прийому, — окреме повідомлення адміністратору.
+ * Якщо дату поставили так, що напередодні вже минуло, — повідомлення в сам останній день.
+ */
+function adminDeadlineAlerts_() {
+  if (prop_(ADMIN_ALERT.PROP_DL) === 'off' || !adminHasChannel_()) return 0;
+  var today = todayKyiv_();
+  var tomorrow = addDaysYmd_(today, 1);
+  var soon = function (d) { return d === today || d === tomorrow; };
+  var sent = adminSentMap_(today);
+  var orders = null, users = null, count = 0;
+  loadAlbums_().forEach(function (a) {
+    var own = (a.groupDeadlines || []).some(function (g) { return soon(g.deadline); });
+    if (!soon(a.deadline) && !own) return;
+    if (!orders) { orders = readAll_(SHEETS.ORDERS); users = allUsers_(); }
+    // загальна дата бланка завтра — потрібні всі групи (з Диска); інакше вистачить груп з окремими датами
+    adminAlbumGroups_(a, orders, soon(a.deadline)).forEach(function (g) {
+      var d = groupDeadline_(a, g.name);
+      if (!soon(d)) return;
+      var key = a.id + '|' + groupKey_(g.name) + '|' + d;
+      if (sent[key]) return;
+      var r = adminSend_(adminGroupAlert_(a, g, d, d === today, orders, users));
+      if (r.tg || r.mail) { sent[key] = today; count++; }
+    });
+  });
+  setProp_(ADMIN_ALERT.PROP_SENT, JSON.stringify(sent));
+  return count;
+}
+
+// --- налаштування в адмінці («Сповіщення» → «Для мене») ---------------------------------------
+
+function apiAdminAlerts_() {
+  return { alerts: adminAlertsOut_() };
+}
+
+/** { deadlines: true|false, email: true|false } */
+function apiAdminSetAlerts_(req) {
+  if (typeof req.deadlines === 'boolean') setProp_(ADMIN_ALERT.PROP_DL, req.deadlines ? 'on' : 'off');
+  if (typeof req.email === 'boolean') setProp_(ADMIN_ALERT.PROP_EMAIL, req.email ? 'on' : 'off');
+  return { alerts: adminAlertsOut_() };
+}
+
+/** Посилання «відкрити бота» з одноразовим кодом: чат, у якому натиснуть «Start», отримуватиме сповіщення адміністратора. */
+function apiAdminTgLink_() {
+  if (!rateLimit_('admtglink', 20, 3600)) fail_('TOO_MANY', 'Забагато спроб. Спробуйте пізніше.');
+  var bot = tgBotName_();
+  var code = 'adm' + randomCode_(24);
+  setProp_(ADMIN_ALERT.PROP_TG_CODE, code + '|' + (Date.now() + NOTIFY.TG_CODE_TTL_SEC * 1000));
+  return { url: 'https://t.me/' + bot + '?start=' + code, bot: bot };
+}
+
+/** Сайт питає, чи вже натиснули «Start». */
+function apiAdminTgCheck_() {
+  if (rateLimit_('admtgpoll', 1, 2)) {
+    try { tgProcessUpdates_(); } catch (e) { console.error('Telegram: ' + (e && e.message)); }
+  }
+  return { alerts: adminAlertsOut_() };
+}
+
+function apiAdminTgUnlink_() {
+  var chats = adminTgChats_();
+  setAdminTgChats_([]);
+  setProp_(ADMIN_ALERT.PROP_TG_CODE, '');
+  chats.forEach(function (c) {
+    try { tgApi_('sendMessage', { chat_id: c.chat, text: 'Сповіщення адміністратора AZART вимкнено.' }); } catch (e) { /* не критично */ }
+  });
+  return { alerts: adminAlertsOut_() };
+}
+
+/** Перевірка: пробне повідомлення на всі канали адміністратора. */
+function apiAdminAlertTest_() {
+  if (!rateLimit_('admalerttest', 5, 600)) fail_('TOO_MANY', 'Забагато перевірок. Спробуйте за кілька хвилин.');
+  if (!adminHasChannel_()) fail_('NOT_CONFIGURED', 'Немає куди надсилати: увімкніть листи або підключіть Telegram.');
+  var r = adminSend_({
+    title: 'Перевірка сповіщень адміністратора',
+    lines: ['Так виглядатимуть повідомлення напередодні кінця прийому замовлень — окремо для кожної групи.'],
+    link: 'admin.html', button: 'Відкрити адмінку'
+  });
+  return { tg: r.tg, mail: r.mail, alerts: adminAlertsOut_() };
+}
+
 /**
  * Щоденний запуск (тригер ставить setup(), ≈ 9:00 за Києвом): нагадування, доставка відкладеного,
  * Telegram (підключення / відписки), прибирання старих сповіщень.
@@ -343,13 +584,16 @@ function deadlineReminders_() {
 function dailyNotifications() {
   var made = deadlineReminders_();
   deliverPending();
+  // адміністратору — окремо про кожну групу, у якої завтра останній день прийому
+  var adm = 0;
+  try { adm = adminDeadlineAlerts_(); } catch (e) { console.error('Сповіщення адміністратору: ' + (e && e.message)); }
   try { tgProcessUpdates_(); } catch (e) { console.error('Telegram: ' + (e && e.message)); }
   var cutoff = iso_(new Date(Date.now() - NOTIFY.KEEP_DAYS * 86400000));
   var removed = withLock_(function () { return deleteWhere_(SHEETS.NOTIFS, function (n) { return n.createdAt && n.createdAt < cutoff; }); });
   // стиснути аркуші, перевірити заповненість таблиці, за потреби — лист адміністратору (Archive.gs)
   var db = '';
   try { db = dbMaintenance_(); } catch (e) { console.error('Обслуговування бази: ' + (e && e.message)); }
-  return 'Нагадувань: ' + made + ', видалено старих: ' + removed + (db ? '. ' + db : '');
+  return 'Нагадувань: ' + made + (adm ? ', адміністратору: ' + adm : '') + ', видалено старих: ' + removed + (db ? '. ' + db : '');
 }
 
 // ---------------------------------------------------------------
@@ -575,13 +819,26 @@ function tgProcessUpdates_() {
       var member = upd.my_chat_member;
       if (member && member.chat && member.new_chat_member && /kicked|left/.test(member.new_chat_member.status)) {
         tgUnlinkChat_(users, String(member.chat.id));
+        dropAdminChat_(String(member.chat.id));
         return;
       }
       if (!msg || !msg.chat || typeof msg.text !== 'string') return;
       var chat = String(msg.chat.id);
       var text = msg.text.trim();
       var m = text.match(/^\/start(?:@\w+)?\s+([A-Za-z0-9]{10,64})$/);
-      if (m) {
+      // код з адмінки: цей чат отримуватиме сповіщення адміністратора
+      var adm = String(prop_(ADMIN_ALERT.PROP_TG_CODE) || '').split('|');
+      if (m && adm[0] && m[1] === adm[0]) {
+        if (Number(adm[1]) > Date.now()) {
+          var chats = adminTgChats_().filter(function (c) { return String(c.chat) !== chat; });
+          chats.push({ chat: chat, name: String((msg.from && (msg.from.username ? '@' + msg.from.username : msg.from.first_name)) || '').slice(0, 60) });
+          setAdminTgChats_(chats);
+          setProp_(ADMIN_ALERT.PROP_TG_CODE, '');
+          replies.push({ chat_id: chat, text: '✅ Готово! Сюди надходитимуть сповіщення адміністратора AZART: напередодні кінця прийому замовлень — окремо для кожної групи.' });
+        } else {
+          replies.push({ chat_id: chat, text: 'Посилання застаріло. Відкрийте в адмінці «Сповіщення» → «Для мене» і натисніть «Підключити Telegram» ще раз.' });
+        }
+      } else if (m) {
         var u = users.filter(function (x) { return x.tgCode && x.tgCode === m[1] && Number(x.tgCodeExp) > Date.now(); })[0];
         if (u) {
           tgUnlinkChat_(users, chat, u.id);       // один чат — один акаунт
@@ -594,7 +851,7 @@ function tgProcessUpdates_() {
           replies.push({ chat_id: chat, text: 'Посилання застаріло. Відкрийте на сайті «Налаштування» → «Сповіщення» і натисніть «Підключити Telegram» ще раз.' });
         }
       } else if (/^\/stop/.test(text)) {
-        if (tgUnlinkChat_(users, chat)) replies.push({ chat_id: chat, text: 'Сповіщення AZART вимкнено.' });
+        if (tgUnlinkChat_(users, chat) + dropAdminChat_(chat)) replies.push({ chat_id: chat, text: 'Сповіщення AZART вимкнено.' });
       } else if (/^\/start/.test(text)) {
         replies.push({ chat_id: chat, text: 'Це бот сповіщень AZART. Щоб підключити його, відкрийте на сайті «Налаштування» → «Сповіщення» → «Підключити Telegram».' });
       }

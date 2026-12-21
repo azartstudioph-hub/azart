@@ -1,5 +1,6 @@
 // Адміністратор: «Сповіщення» — написати власне повідомлення (усім / садочку / групі / одній людині),
-// історія надісланих (скільки прочитали) і які автоматичні сповіщення надсилати.
+// історія надісланих (скільки прочитали), які автоматичні сповіщення надсилати і «Для мене» —
+// повідомлення самому адміністратору напередодні кінця прийому (окремо для кожної групи; лист і Telegram).
 import { t } from '../i18n.js';
 import { h, icon, debounce, fmtDateShort } from '../util.js';
 import { CONFIG } from '../config.js';
@@ -13,6 +14,7 @@ const LINKS = [
   ['', 'anf.linkNone'], ['orders.html', 'anf.linkOrders'], ['prices.html', 'anf.linkPrices'], ['__custom', 'anf.linkCustom']
 ];
 const AUTO_TYPES = ['blank', 'dl3', 'dl0', 'photos'];
+const TG_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M21.2 4.4 2.9 11.5c-1.2.5-1.2 1.2-.2 1.5l4.7 1.5 1.8 5.5c.2.6.4.8.9.8.4 0 .6-.2.9-.4l2.2-2.1 4.6 3.4c.8.5 1.4.2 1.6-.8l3-14.2c.3-1.2-.5-1.8-1.2-1.3zM9.8 14.2l-.4 4.1-1.5-4.6 10.4-6.6c.5-.3.9-.1.5.2z"/></svg>';
 
 /** Текст «кому» для історії. */
 export function audienceText(a = {}) {
@@ -37,13 +39,13 @@ function seg(items, current, onPick) {
 
 /** opts.user — одразу написати цій людині (з «Користувачів»). */
 export function openNotifyModal(opts = {}) {
-  let tab = 'write';
+  let tab = opts.tab || 'write';
   const tabsEl = h('div', { class: 'stg-tabs anf-tabs', role: 'tablist' });
   const pane = h('div', { class: 'anf-pane' });
   const m = openModal({ title: t('anf.title'), size: 'lg', className: 'anf-modal', body: h('div', { class: 'anf-wrap' }, tabsEl, pane) });
 
   function paintTabs() {
-    tabsEl.replaceChildren(...[['write', 'anf.tabWrite', 'send'], ['sent', 'anf.tabSent', 'clock'], ['types', 'anf.tabTypes', 'gear']].map(([id, key, ic]) => {
+    tabsEl.replaceChildren(...[['write', 'anf.tabWrite', 'send'], ['sent', 'anf.tabSent', 'clock'], ['types', 'anf.tabTypes', 'gear'], ['mine', 'aal.tab', 'user']].map(([id, key, ic]) => {
       const a = h('button', { type: 'button', class: 'stg-tab' + (id === tab ? ' is-active' : ''), role: 'tab', 'aria-selected': id === tab ? 'true' : 'false' }, icon(ic, 16), h('span', null, t(key)));
       a.addEventListener('click', () => { tab = id; paintTabs(); render(); });
       return a;
@@ -53,6 +55,7 @@ export function openNotifyModal(opts = {}) {
   function render() {
     if (tab === 'write') pane.replaceChildren(writeTab());
     else if (tab === 'sent') pane.replaceChildren(sentTab());
+    else if (tab === 'mine') pane.replaceChildren(mineTab());
     else pane.replaceChildren(typesTab());
   }
 
@@ -224,6 +227,103 @@ export function openNotifyModal(opts = {}) {
         cfg.telegram ? null : h('div', { class: 'note note-info anf-tgnote' }, t('anf.noTelegram'))].filter(Boolean));
     }
     api('adminNotifyConfig', {}, { retries: 0 }).then((d) => { cfg = d.config; paint(); })
+      .catch((e) => box.replaceChildren(h('div', { class: 'note note-error' }, errorText(e))));
+    return box;
+  }
+
+  // --- для мене: повідомлення адміністратору напередодні кінця прийому ---------------------
+  function mineTab() {
+    const box = h('div', { class: 'anf-types aal' }, h('div', { class: 'usr-empty' }, h('span', { class: 'spin' })));
+    let cfg = null;
+    let tgWait = null;
+    const busy = (b, on) => { b.disabled = on; b.classList.toggle('is-busy', on); };
+    const set = async (patch, sw) => {
+      sw.disabled = true;
+      try { cfg = (await api('adminSetAlerts', patch, { retries: 0 })).alerts; paint(); toast(t('anf.saved'), 'success'); }
+      catch (e) { sw.checked = !sw.checked; sw.disabled = false; toast(errorText(e), 'error'); }
+    };
+    const sw = (checked, label, onChange, disabled) => {
+      const el = h('input', { type: 'checkbox', class: 'ntf-switch', role: 'switch', checked, disabled, 'aria-label': label });
+      el.addEventListener('change', () => onChange(el));
+      return el;
+    };
+    const channel = (ico, title, status, action) => h('div', { class: 'ntf-row' },
+      h('span', { class: 'ntf-ico' }, ico), h('div', { class: 'ntf-main' }, h('b', null, title), status),
+      action ? h('div', { class: 'ntf-act' }, action) : null);
+
+    function paint() {
+      if (!m.el.isConnected || tab !== 'mine') return;
+      const off = !cfg.deadlines;
+      // лист
+      const emailStatus = !cfg.emails.length
+        ? h('span', { class: 'ntf-status is-warn' }, t('aal.emailNone'))
+        : h('span', { class: 'ntf-status' + (cfg.email ? ' is-on' : '') }, cfg.email ? t('aal.emailOn', { to: cfg.emails.join(', ') }) : t('aal.emailOff'));
+      const emailSw = sw(cfg.email && !!cfg.emails.length, t('aal.email'), (el) => set({ email: el.checked }, el), off || !cfg.emails.length);
+      // Telegram
+      const tgIcon = h('span', { class: 'ntf-tg' }); tgIcon.innerHTML = TG_SVG;
+      let tgStatus, tgAction = null;
+      if (!cfg.telegram) tgStatus = h('span', { class: 'ntf-status' }, t('anf.noTelegram'));
+      else if (cfg.tg.length) {
+        tgStatus = h('span', { class: 'ntf-status is-on' }, t('aal.tgOn', { names: cfg.tg.map((c) => c.name || 'Telegram').join(', ') }));
+        tgAction = h('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, t('ntf.disconnect'));
+        tgAction.addEventListener('click', async () => {
+          busy(tgAction, true);
+          try { cfg = (await api('adminTgUnlink', {}, { retries: 0 })).alerts; paint(); } catch (e) { busy(tgAction, false); toast(errorText(e), 'error'); }
+        });
+      } else if (tgWait) {
+        tgStatus = h('span', { class: 'ntf-status' }, t('ntf.tgWait'));
+        tgAction = h('a', { class: 'btn btn-primary btn-sm', href: tgWait.url, target: '_blank', rel: 'noopener' }, h('span', null, t('ntf.tgOpen')), icon('arrowRight', 15));
+      } else {
+        tgStatus = h('span', { class: 'ntf-status' }, t('aal.tgOff'));
+        tgAction = h('button', { class: 'btn btn-primary btn-sm', type: 'button' }, t('ntf.connect'));
+        tgAction.addEventListener('click', async () => {
+          busy(tgAction, true);
+          try {
+            const d = await api('adminTgLink', {}, { retries: 0 });
+            tgWait = { url: d.url, until: Date.now() + 3 * 60 * 1000 };
+            paint();                                   // далі — кнопка «Відкрити Telegram» (спливні вікна після запиту блокуються)
+            pollTelegram();
+          } catch (e) { busy(tgAction, false); toast(errorText(e), 'error'); }
+        });
+      }
+      // перевірка
+      const testBtn = h('button', { class: 'btn btn-ghost btn-sm aal-test', type: 'button' }, icon('send', 15), h('span', null, t('aal.test')));
+      testBtn.addEventListener('click', async () => {
+        busy(testBtn, true);
+        try {
+          const r = await api('adminAlertTest', {}, { retries: 0 });
+          const where = [r.mail ? t('aal.viaEmail') : '', r.tg ? t('aal.viaTg') : ''].filter(Boolean).join(', ');
+          toast(where ? t('aal.testSent', { where }) : t('aal.testNone'), where ? 'success' : 'error', 6000);
+        } catch (e) { toast(errorText(e), 'error', 6000); }
+        busy(testBtn, false);
+      });
+
+      box.replaceChildren(
+        h('p', { class: 'anf-note' }, t('aal.note')),
+        h('div', { class: 'ntf-rows' },
+          h('label', { class: 'ntf-row ntf-type' },
+            h('div', { class: 'ntf-main' }, h('b', null, t('aal.deadlines')), h('span', { class: 'ntf-status' }, t('aal.deadlinesHint'))),
+            h('div', { class: 'ntf-act' }, sw(cfg.deadlines, t('aal.deadlines'), (el) => set({ deadlines: el.checked }, el))))),
+        h('h3', { class: 'aal-sub' + (off ? ' is-off' : '') }, t('aal.where')),
+        h('div', { class: 'ntf-rows' + (off ? ' is-off' : '') },
+          channel(icon('mail', 20), t('aal.email'), emailStatus, emailSw),
+          channel(tgIcon, 'Telegram', tgStatus, tgAction)),
+        h('div', { class: 'aal-foot' }, testBtn));
+    }
+
+    async function pollTelegram() {
+      while (tgWait && Date.now() < tgWait.until) {
+        await new Promise((r) => setTimeout(r, 4000));
+        if (!tgWait || !m.el.isConnected) return;
+        try {
+          const d = await api('adminTgCheck', {}, { retries: 0 });
+          if (d.alerts.tg.length) { cfg = d.alerts; tgWait = null; paint(); toast(t('ntf.tgDone'), 'success'); return; }
+        } catch (e) { /* спробуємо ще */ }
+      }
+      if (tgWait) { tgWait = null; paint(); }
+    }
+
+    api('adminAlerts', {}, { retries: 0 }).then((d) => { cfg = d.alerts; paint(); })
       .catch((e) => box.replaceChildren(h('div', { class: 'note note-error' }, errorText(e))));
     return box;
   }
