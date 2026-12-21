@@ -15,6 +15,7 @@ import { openViewer } from '../viewer.js';
 import { payByCard, chooseCash } from '../payment.js';
 import { getUser, phoneLabel } from '../account.js';
 import { getPhotos } from '../drive.js';
+import { groupDeadline, isDateOpen } from '../deadlines.js';
 
 const q = params();
 const albumId = q.get('album') || '';
@@ -120,8 +121,10 @@ function start(album, prices, edit = null) {
   const totalBefore = edit ? Number(edit.order.totalPrice) || 0 : 0;
   const defaultType = portrait ? TYPE_PORTRAIT : (album.types.length === 1 ? album.types[0] : '');
   const sessionAvailable = portrait && Number(prices.portretSessionPrice) > 0;
-  // змінювати оформлене замовлення дозволяє сервер (canEdit) — поки прийом відкритий
-  const closed = !edit && !album.open && !isAdminLoggedIn();
+  // у групи може бути своя кінцева дата (групи, додані пізніше, приймають довше)
+  const deadline = groupDeadline(album, groupName);
+  // змінювати оформлене замовлення дозволяє сервер (canEdit) — поки прийом для групи відкритий
+  const closed = !edit && !isDateOpen(album, deadline) && !isAdminLoggedIn();
   const gk = groupKey(groupName);
   const ranges = (album.typeRanges || [])
     .map((r) => ({ gk: groupKey(r.group), from: Number(r.from), to: Number(r.to), type: r.type }))
@@ -212,7 +215,7 @@ function start(album, prices, edit = null) {
     h('h2', null, t('form.dataTitle')),
     h('div', { class: 'field' }, h('label', { class: 'label', for: 'customerName' }, t('form.nameLabel')), nameInput, nameErr),
     h('div', { class: 'field' }, h('label', { class: 'label', for: 'customerPhone' }, t('form.phoneLabel')), phoneInput, phoneErr),
-    album.deadline ? h('div', { class: 'fchip' }, icon('calendar', 20), h('span', null, t('form.deadline', { date: fmtDateLong(album.deadline, getLang()) }))) : null);
+    deadline ? h('div', { class: 'fchip' }, icon('calendar', 20), h('span', null, t('form.deadline', { date: fmtDateLong(deadline, getLang()) }))) : null);
 
   const toGalleryBtn = h('button', { class: 'btn btn-primary btn-lg btn-block', type: 'button', onclick: goGallery }, t('form.toGallery'));
 
@@ -240,7 +243,7 @@ function start(album, prices, edit = null) {
   function editBanner() {
     const o = edit.order;
     const lines = [h('b', null, t('form.editBanner', { date: fmtDateShort(o.createdAt) }))];
-    if (album.deadline) lines.push(h('span', null, t('form.editUntil', { date: fmtDateLong(album.deadline, getLang()) })));
+    if (deadline) lines.push(h('span', null, t('form.editUntil', { date: fmtDateLong(deadline, getLang()) })));
     if (paidBefore > 0) lines.push(h('span', null, t('form.editPaid', { sum: formatMoney(paidBefore) })));
     return h('div', { class: 'note note-info fedit-banner', role: 'note' }, icon('edit', 20), h('div', null, lines));
   }

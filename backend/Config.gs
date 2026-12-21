@@ -41,6 +41,7 @@ var AZART = {
     maxGroupName: 80,
     maxFolderId: 100,
     maxRanges: 100,
+    maxGroupDeadlines: 60,
     maxBodyBytes: 600000, // тіло запиту (крім uploadGroupPhoto)
     maxUploadBytes: 3000000
   },
@@ -87,7 +88,9 @@ SCHEMAS[SHEETS.ALBUMS] = [
   ['id', 's'], ['title', 's'], ['kindergarten', 's'], ['deadline', 's'],
   ['driveFolderId', 's'], ['types', 'j'], ['sizes', 'j'], ['formats', 'j'],
   ['typeRanges', 'j'], ['createdAt', 's'], ['updatedAt', 's'],
-  ['discountEnabled', 'b'], ['archivedAt', 's']   // archivedAt — заповнюється лише в файлі архіву
+  ['discountEnabled', 'b'], ['archivedAt', 's'],  // archivedAt — заповнюється лише в файлі архіву
+  // окремі кінцеві дати для груп: [{ group: 'Група 5', deadline: 'YYYY-MM-DD' }]; решта груп — deadline бланка
+  ['groupDeadlines', 'j']
 ];
 SCHEMAS[SHEETS.ORDERS] = [
   ['id', 's'], ['secret', 's'], ['albumId', 's'],

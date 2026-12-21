@@ -309,10 +309,59 @@ function todayKyiv_() {
   return Utilities.formatDate(new Date(), AZART.TZ, 'yyyy-MM-dd');
 }
 
-/** Бланк відкритий для замовлень, якщо кінцева дата не раніше сьогодні (включно з цим днем). */
+/** Дата прийому ще не минула (включно з цим днем); порожня — без обмеження. */
+function dateOpen_(deadline) {
+  return !deadline || String(deadline).slice(0, 10) >= todayKyiv_();
+}
+
+/**
+ * Кінцева дата для групи: окрема (якщо адміністратор задав її для цієї групи) або загальна дата бланка.
+ * Так групи, додані пізніше, можуть приймати замовлення довше.
+ */
+function groupDeadline_(album, groupName) {
+  var k = groupKey_(groupName);
+  var list = album.groupDeadlines || [];
+  if (k) for (var i = 0; i < list.length; i++) if (groupKey_(list[i].group) === k) return list[i].deadline;
+  return String(album.deadline || '').slice(0, 10);
+}
+
+/** Чи приймає група замовлення. */
+function isOpenFor_(album, groupName) {
+  return dateOpen_(groupDeadline_(album, groupName));
+}
+
+/** Найпізніша кінцева дата бланка серед усіх груп ('' — без обмеження). */
+function lastDeadline_(album) {
+  var last = String(album.deadline || '').slice(0, 10);
+  if (!last) return '';
+  (album.groupDeadlines || []).forEach(function (g) { if (g.deadline > last) last = g.deadline; });
+  return last;
+}
+
+/** Бланк відкритий, поки хоча б одна його група приймає замовлення. */
 function isOpen_(album) {
-  if (!album.deadline) return true;
-  return String(album.deadline).slice(0, 10) >= todayKyiv_();
+  return dateOpen_(lastDeadline_(album));
+}
+
+/** Окремі дати груп: лише коректні, без повторів груп. */
+function cleanGroupDeadlines_(list) {
+  var out = [], seen = {};
+  (Array.isArray(list) ? list : []).forEach(function (g) {
+    if (!g || out.length >= AZART.LIMITS.maxGroupDeadlines) return;
+    var group = cleanGroupName_(str_(g.group, AZART.LIMITS.maxGroupName));
+    var d = String(g.deadline || '').slice(0, 10);
+    if (!group || !validYmd_(d) || seen[groupKey_(group)]) return;
+    seen[groupKey_(group)] = true;
+    out.push({ group: group, deadline: d });
+  });
+  return out;
+}
+
+function validYmd_(s) {
+  var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || ''));
+  if (!m) return false;
+  var d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3];
 }
 
 function normList_(arr, allowed, normalizer) {
@@ -335,6 +384,7 @@ function albumFromRow_(r) {
     sizes: normList_(r.sizes, AZART.SIZES, normSize_),
     formats: normList_(r.formats, AZART.FORMATS),
     typeRanges: Array.isArray(r.typeRanges) ? r.typeRanges : [],
+    groupDeadlines: cleanGroupDeadlines_(r.groupDeadlines),
     discountEnabled: !!r.discountEnabled,
     createdAt: r.createdAt || '', updatedAt: r.updatedAt || '',
     __row: r.__row
@@ -359,6 +409,9 @@ function albumPublic_(a) {
     id: a.id, title: a.title, kindergarten: a.kindergarten, deadline: a.deadline,
     driveFolderId: a.driveFolderId, types: a.types, sizes: a.sizes, formats: a.formats,
     typeRanges: a.typeRanges, discountEnabled: a.discountEnabled,
+    // окремі дати груп (open — чи ця група ще приймає); today — сьогодні за Києвом, щоб сайт рахував так само
+    groupDeadlines: (a.groupDeadlines || []).map(function (g) { return { group: g.group, deadline: g.deadline, open: dateOpen_(g.deadline) }; }),
+    lastDeadline: lastDeadline_(a), today: todayKyiv_(),
     isPortrait: isPortraitAlbum_(a), open: isOpen_(a), createdAt: a.createdAt
   };
 }
@@ -400,9 +453,9 @@ function withPaid_(summary, o) {
   return summary;
 }
 
-/** Чи може клієнт змінити замовлення: поки прийом замовлень за бланком відкритий (адміністратор — завжди). */
-function canEditOrder_(album, admin) {
-  return !!album && (admin || isOpen_(album));
+/** Чи може клієнт змінити замовлення: поки його група приймає замовлення (адміністратор — завжди). */
+function canEditOrder_(album, admin, groupName) {
+  return !!album && (admin || isOpenFor_(album, groupName));
 }
 
 function itemOut_(i) {
@@ -546,14 +599,15 @@ function apiGetOrder_(req) {
     summary.shareKey = order.secret;     // для QR-коду замовлення: посилання, що відкриває його на іншому пристрої
     summary.payments = arch ? { card: false, test: false } : paymentsInfo_(order);
     summary.photosLink = arch ? arch.photosLink : orderPhotosLink_(order.id);
-    summary.canEdit = !arch && canEditOrder_(album, admin);
+    summary.canEdit = !arch && canEditOrder_(album, admin, order.groupName);
   }
   if (arch) summary.archived = true;
   return {
     order: summary,
     album: album ? {
       id: album.id, title: album.title, kindergarten: album.kindergarten, isPortrait: isPortraitAlbum_(album),
-      deadline: album.deadline || '', open: isOpen_(album)
+      // кінцева дата саме для групи цього замовлення
+      deadline: groupDeadline_(album, order.groupName), open: isOpenFor_(album, order.groupName)
     } : null
   };
 }
@@ -627,7 +681,9 @@ function apiCreateOrder_(req) {
 
     var album = findAlbum_(input.albumId);
     if (!album) fail_('NOT_FOUND', 'Бланк не знайдено');
-    if (!admin && !isOpen_(album) && getSettings_().acceptAfterDeadline !== 'yes') {
+    // кінцева дата — для групи замовлення (у групи може бути своя)
+    if (!admin && !isOpenFor_(album, cleanGroupName_(str_(input.groupName, AZART.LIMITS.maxGroupName))) &&
+        getSettings_().acceptAfterDeadline !== 'yes') {
       fail_('CLOSED', 'Прийом замовлень за цим бланком завершено');
     }
 
@@ -703,7 +759,7 @@ function apiUpdateOrder_(req) {
     if (!owner && !admin) fail_('FORBIDDEN', 'Немає доступу до цього замовлення');
     var album = findAlbum_(order.albumId);
     if (!album) fail_('NOT_FOUND', 'Бланк не знайдено');
-    if (!canEditOrder_(album, admin)) fail_('CLOSED', 'Прийом замовлень за цим бланком завершено — змінити замовлення вже не можна');
+    if (!canEditOrder_(album, admin, order.groupName)) fail_('CLOSED', 'Прийом замовлень за цим бланком завершено — змінити замовлення вже не можна');
 
     // група та сама: фото обирали з її папки
     var data = {};

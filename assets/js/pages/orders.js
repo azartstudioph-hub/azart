@@ -3,8 +3,8 @@
 //  • батьки з профілем — садочок і група вже відомі: дві дії й відкриті бланки свого садочка;
 //  • адміністратор — як раніше: обидві дії для кожного садочка.
 import { mountLayout } from '../layout.js';
-import { t, getLang } from '../i18n.js';
-import { h, icon, buildUrl, fmtDateLong, $ } from '../util.js';
+import { t } from '../i18n.js';
+import { h, icon, buildUrl, $ } from '../util.js';
 import { CONFIG } from '../config.js';
 import { api, errorText, isAdminLoggedIn } from '../api.js';
 import { getUser, onSessionChange } from '../session.js';
@@ -12,6 +12,7 @@ import { kindergartenLabel } from '../domain.js';
 import { groupLabel } from '../account-ui.js';
 import { albumTarget } from '../order-nav.js';
 import { loadInto } from '../ui.js';
+import { deadlineView, otherText, dateText } from '../deadlines.js';
 import { toast } from '../modal.js';
 
 mountLayout({ active: 'orders' });
@@ -87,6 +88,7 @@ function tile({ href, iconName, title, text, primary }) {
 }
 
 function blankRow(album) {
+  const dl = deadlineView(album);            // дата групи з профілю (у групи може бути своя)
   const go = h('button', { class: 'btn btn-primary btn-sm ord-blank-go', type: 'button' }, h('span', null, t('orders.orderBtn')), icon('arrowRight', 16));
   go.addEventListener('click', async () => {
     go.disabled = true;
@@ -96,7 +98,8 @@ function blankRow(album) {
     h('span', { class: 'bdot is-open', 'aria-hidden': 'true' }),
     h('div', { class: 'ord-blank-main' },
       h('b', null, album.title),
-      h('span', null, icon('calendar', 15), album.deadline ? t('blanks.deadline', { date: fmtDateLong(album.deadline, getLang()) }) : t('blanks.noDeadline'))),
+      h('span', null, icon('calendar', 15), dl.date ? t('blanks.deadline', { date: dateText(dl.date) }) : t('blanks.noDeadline')),
+      dl.others.map((o) => h('span', { class: 'ord-blank-extra' }, otherText(o)))),
     go);
 }
 
@@ -118,7 +121,8 @@ function renderMember(u) {
       h('h2', { class: 'ord-open-title', id: 'ord-open-title' }, t('orders.openTitle')),
       box));
   loadInto(box, () => api('listAlbums', { kindergarten: kg }), ({ albums }) => {
-    const open = albums.filter((a) => a.open);
+    // відкриті для групи користувача (якщо її дата відома), інакше — для будь-якої групи
+    const open = albums.filter((a) => { const dl = deadlineView(a); return dl.own ? dl.open : a.open; });
     if (!open.length) { box.append(h('div', { class: 'ord-open-none' }, icon('calendar', 22), h('p', null, t('orders.openNone')))); return; }
     box.append(h('ul', { class: 'ord-blanks' }, open.map(blankRow)));
   });

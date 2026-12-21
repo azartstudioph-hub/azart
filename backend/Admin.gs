@@ -46,13 +46,15 @@ function validateAlbum_(a) {
   if (!formats.length) fail_('BAD_REQUEST', 'Оберіть хоча б один формат');
 
   var deadline = String(a.deadline || '').trim();
-  if (deadline) {
-    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(deadline);
-    var d = m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])) : null;
-    if (!d || d.getUTCFullYear() !== +m[1] || d.getUTCMonth() !== +m[2] - 1 || d.getUTCDate() !== +m[3]) {
-      fail_('BAD_REQUEST', 'Некоректна кінцева дата');
+  if (deadline && !validYmd_(deadline)) fail_('BAD_REQUEST', 'Некоректна кінцева дата');
+  // окремі дати для груп (наприклад, групи, додані пізніше, приймають замовлення довше)
+  var gd = Array.isArray(a.groupDeadlines) ? a.groupDeadlines : [];
+  gd.forEach(function (g) {
+    if (g && String(g.group || '').trim() && !validYmd_(String(g.deadline || ''))) {
+      fail_('BAD_REQUEST', 'Некоректна дата для групи «' + str_(g.group, 60) + '»');
     }
-  }
+  });
+  var groupDeadlines = cleanGroupDeadlines_(gd);
   var folder = str_(a.driveFolderId, L.maxFolderId).trim();
   if (folder && !/^[\w-]+$/.test(folder)) fail_('BAD_REQUEST', 'Некоректний ID папки Google Drive');
 
@@ -68,6 +70,7 @@ function validateAlbum_(a) {
   return {
     title: title, kindergarten: kindergarten, deadline: deadline, driveFolderId: folder,
     types: types, sizes: sizes, formats: formats, typeRanges: ranges,
+    groupDeadlines: groupDeadlines,
     discountEnabled: !!a.discountEnabled
   };
 }
@@ -76,7 +79,7 @@ function apiSaveAlbum_(req) {
   var input = req.album;
   if (!input || typeof input !== 'object') fail_('BAD_REQUEST', 'Порожній бланк');
   var clean = validateAlbum_(input);
-  var created = null;
+  var created = null, updated = null, groupsBefore = [];
   var out = withLock_(function () {
     var now = iso_();
     var rows = readAll_(SHEETS.ALBUMS);
@@ -89,10 +92,12 @@ function apiSaveAlbum_(req) {
       var row = null;
       rows.forEach(function (r) { if (r.id === input.id) row = r; });
       if (!row) fail_('NOT_FOUND', 'Бланк не знайдено');
+      groupsBefore = cleanGroupDeadlines_(row.groupDeadlines);
       Object.keys(clean).forEach(function (k) { row[k] = clean[k]; });
       row.updatedAt = now;
       writeRow_(SHEETS.ALBUMS, row);
-      return { album: albumPublic_(albumFromRow_(row)) };
+      updated = albumFromRow_(row);
+      return { album: albumPublic_(updated) };
     }
     var obj = {};
     Object.keys(clean).forEach(function (k) { obj[k] = clean[k]; });
@@ -107,6 +112,12 @@ function apiSaveAlbum_(req) {
   if (created && req.notify === true) {
     try { out.notified = notifyNewAlbum_(created); } catch (e) { console.error('Сповіщення про бланк: ' + (e && e.message)); out.notified = 0; }
     if (!notifyTypeOn_('blank')) out.notifyDisabled = true;      // вимкнено в «Сповіщення → Типи»
+  }
+  // нова чи змінена окрема дата групи — батькам цих груп (галочка на екрані «Дати для груп»)
+  if (updated && req.notifyGroups === true) {
+    try { out.groupNotified = notifyGroupDeadlines_(updated, groupsBefore); }
+    catch (e) { console.error('Сповіщення про дати груп: ' + (e && e.message)); out.groupNotified = 0; }
+    if (!notifyTypeOn_('blank')) out.notifyDisabled = true;
   }
   return out;
 }
