@@ -46,8 +46,9 @@ export const CONFIG = {
 
     PHOTO_APP_DOWNLOAD: 'https://github.com/azartstudioph-hub/azart/releases/download/photo-latest/AZART-windows.zip',
 
-  // Скільки хвилин зберігається чернетка замовлення в браузері.
-  DRAFT_TTL_MINUTES: 60,
+  // Скільки хвилин зберігається чернетка замовлення в браузері (від останньої зміни): 7 днів —
+  // батьки можуть закрити браузер і повернутися пізніше, введене й вибрані фото на місці.
+  DRAFT_TTL_MINUTES: 7 * 24 * 60,
 
   // Мова за замовчуванням: 'uk' або 'en'.
   DEFAULT_LANG: 'uk'

@@ -70,6 +70,7 @@ function routes_() { return {
   listOrders:       { fn: apiListOrders_ },
   getOrder:         { fn: apiGetOrder_ },
   createOrder:      { fn: apiCreateOrder_ },
+  checkRequest:     { fn: apiCheckRequest_ },
   updateOrder:      { fn: apiUpdateOrder_ },
   siteInfo:         { fn: apiSiteInfo_ },
   choosePayment:    { fn: apiChoosePayment_ },
@@ -684,6 +685,11 @@ function apiCreateOrder_(req) {
     if (reqId) {
       var hit = cache.get('rq:' + reqId);
       if (hit) { var prev = JSON.parse(hit); prev.duplicate = true; return prev; }
+      // повтор спроби з чернетки (після перезавантаження чи обриву зв'язку): замовлення могло бути створене давно
+      if (req.resume) {
+        var made = findOrderByRequest_(reqId);
+        if (made) { var again = createdResult_(made); again.duplicate = true; return again; }
+      }
     }
 
     var album = findAlbum_(input.albumId);
@@ -714,7 +720,8 @@ function apiCreateOrder_(req) {
         id: id, secret: secret, albumId: album.id, clientName: clean.clientName, phone: clean.phone,
         comment: clean.comment, status: AZART.STATUSES[0], groupFolderId: clean.groupFolderId,
         groupName: clean.groupName, createdAt: createdAt, totalPrice: calc.total,
-        totalPhotos: calc.totalPhotos, isFullSession: calc.fullSession, userId: user ? user.id : ''
+        totalPhotos: calc.totalPhotos, isFullSession: calc.fullSession, userId: user ? user.id : '',
+        requestId: reqId
       }]);
     } catch (e) {
       try { deleteWhere_(SHEETS.ITEMS, function (r) { return r.orderId === id; }); } catch (e2) { /* ignore */ }
@@ -729,6 +736,41 @@ function apiCreateOrder_(req) {
     };
     if (reqId) cache.put('rq:' + reqId, JSON.stringify(result), AZART.IDEMPOTENCY_TTL_SEC);
     return result;
+  });
+}
+
+/** Замовлення, створене спробою з цим requestId (або null). */
+function findOrderByRequest_(reqId) {
+  if (!reqId) return null;
+  var rows = readAll_(SHEETS.ORDERS);
+  for (var i = rows.length - 1; i >= 0; i--) if (rows[i].requestId === reqId) return rows[i];
+  return null;
+}
+
+/** Відповідь «замовлення оформлено» для вже створеного замовлення. */
+function createdResult_(o) {
+  return {
+    id: o.id, secret: o.secret, totalPrice: Number(o.totalPrice) || 0, totalPhotos: Number(o.totalPhotos) || 0,
+    status: o.status, createdAt: o.createdAt, fullSession: !!o.isFullSession,
+    clientName: o.clientName, payments: paymentsInfo_(o)
+  };
+}
+
+/**
+ * { requestId } → { done, order? }. Форма питає це після перезавантаження сторінки, якщо попередня
+ * відправка не дочекалась відповіді: чи замовлення вже створене. Під блокуванням — тож якщо той самий
+ * запит саме обробляється, відповідь буде після нього.
+ */
+function apiCheckRequest_(req) {
+  var reqId = String(req.requestId || '');
+  if (!/^[\w-]{8,64}$/.test(reqId)) fail_('BAD_REQUEST', 'Некоректний requestId');
+  if (!rateLimit_('checkRequest', 60, 60)) fail_('TOO_MANY', 'Забагато запитів. Спробуйте за хвилину.');
+  return withLock_(function () {
+    var hit = CacheService.getScriptCache().get('rq:' + reqId);
+    var o = hit ? findOrderRow_(JSON.parse(hit).id) : null;
+    if (!o) o = findOrderByRequest_(reqId);
+    if (o) return { done: true, order: createdResult_(o) };
+    return hit ? { done: true, order: JSON.parse(hit) } : { done: false };
   });
 }
 

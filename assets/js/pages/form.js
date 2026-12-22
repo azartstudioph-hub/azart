@@ -3,7 +3,7 @@
 // Зміна оформленого замовлення (поки бланк відкритий): ...&edit=ID_ЗАМОВЛЕННЯ&key=КЛЮЧ
 import { mountBareLayout } from '../layout.js';
 import { t, getLang, tv } from '../i18n.js';
-import { h, icon, params, buildUrl, $, debounce, uid, fmtDateLong, fmtDateShort } from '../util.js';
+import { h, icon, params, buildUrl, $, uid, fmtDateLong, fmtDateShort, store } from '../util.js';
 import { api, errorText, requestId, ApiError, isAdminLoggedIn } from '../api.js';
 import { loadingState, errorState } from '../ui.js';
 import { toast, openModal, confirmDialog } from '../modal.js';
@@ -139,6 +139,9 @@ function start(album, prices, edit = null) {
   let highlight = [];
   let reqId = null;
   let submitting = false;
+  let done = false;          // замовлення вже оформлено/змінено: чернетку більше не зберігаємо
+  // позначка «нещодавно оформлено» для цієї групи — щоб після «Назад» не оформити те саме вдруге
+  const doneKey = edit ? null : String(key).replace(/^photoSelection_/, 'orderDone_');
 
   // ---- рядки: допоміжні --------------------------------------------------
   const newRow = (extra = {}) => ({
@@ -234,10 +237,25 @@ function start(album, prices, edit = null) {
   const photoSection = h('section', { class: 'fmain', id: 'Photo' }, h('div', { class: 'fcard frows' }, rows.el), side);
 
   app.replaceChildren(h('div', { class: 'container form-wrap' },
-    edit ? editBanner() : null,
+    edit ? editBanner() : recentNote(),
     h('section', { class: 'ftop' }, stepsCard, h('div', { class: 'fright' }, dataCard, toGalleryBtn)),
     h('hr', { class: 'form-rule' }),
     photoSection));
+
+  /** Нещодавно (за добу) з цього браузера вже оформили замовлення в цій групі — нагадуємо й даємо посилання. */
+  function recentNote() {
+    const r = doneKey && store.getJson(doneKey);
+    if (!r || !r.id || !(Date.now() - r.at < 24 * 3600 * 1000)) { if (doneKey) store.remove(doneKey); return null; }
+    const at = new Date(r.at);
+    const time = at.toLocaleTimeString(getLang() === 'en' ? 'en-GB' : 'uk-UA', { hour: '2-digit', minute: '2-digit' });
+    const when = t(at.toDateString() === new Date().toDateString() ? 'form.recentToday' : 'form.recentYesterday', { time });
+    return h('div', { class: 'note note-ok frecent', role: 'note' }, icon('checkBold', 20),
+      h('div', null,
+        h('b', null, t('form.recentTitle', { when })),
+        h('span', null, [r.name, r.total ? `${formatMoney(r.total)} ${t('common.currency')}` : ''].filter(Boolean).join(' · ')),
+        h('span', null, t('form.recentHint')),
+        h('a', { class: 'frecent-link', href: buildUrl('order.html', { id: r.id, key: r.secret }) }, t('form.successView'), icon('arrowRight', 15))));
+  }
 
   /** Зверху форми: що саме змінюємо і до якого часу можна. */
   function editBanner() {
@@ -350,14 +368,28 @@ function start(album, prices, edit = null) {
     highlight = [];
   }
 
+  // Чернетку зберігаємо одразу після кожної зміни (без затримки): перезавантаження чи раптове
+  // закриття браузера нічого не губить. Після оформлення — більше не зберігаємо.
   const persistNow = () => {
+    if (done) return;
     saveDraft(key, {
       customerName: nameInput.value, phoneNumber: phoneInput.value, comment: commentInput.value,
       orderItems: items.map((i) => ({ _id: i.id, count: i.count, photoNumber: i.photoNumber, photoId: i.photoId, photoThumbnail: i.photoThumbnail, photoType: i.photoType, photoSize: i.photoSize, photoFormat: i.photoFormat })),
       isFullSession: fullSession, albumId: album.id
     });
   };
-  const persist = debounce(persistNow, 250);
+  const persist = persistNow;
+  window.addEventListener('pagehide', persistNow);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') persistNow(); });
+
+  /** Оформлено: чернетка більше не потрібна; позначка «нещодавно оформлено» — на добу. */
+  function finished(r) {
+    done = true;
+    clearDraft(key);
+    if (doneKey && r && r.id) {
+      store.setJson(doneKey, { id: r.id, secret: r.secret, total: r.totalPrice, name: r.clientName || nameInput.value.replace(/\s+/g, ' ').trim(), at: Date.now() });
+    }
+  }
 
   /** Будь-яка зміна замовлення: нова спроба відправки отримає новий requestId. */
   function changed() {
@@ -492,7 +524,18 @@ function start(album, prices, edit = null) {
     }
 
     setSubmitting(true);
-    reqId = reqId || requestId();
+    // Одна спроба оформлення — один requestId, записаний у чернетку ще ДО відправки. Якщо відповідь
+    // не дійшла (перезавантаження, обрив зв'язку, тайм-аут), повтор із тим самим id поверне вже
+    // створене замовлення, а не створить друге.
+    let resume = false;
+    if (edit) reqId = reqId || requestId();
+    else {
+      persistNow();
+      const d = loadDraft(key);
+      resume = !!(d && d.reqId);
+      reqId = (d && d.reqId) || requestId();
+      saveDraft(key, { reqId, reqAt: (d && d.reqAt) || Date.now() });
+    }
     const order = {
       albumId: album.id, clientName: name, phone, comment: commentInput.value.trim(),
       groupFolderId, groupName, isFullSession: res.fullSession,
@@ -505,13 +548,16 @@ function start(album, prices, edit = null) {
     try {
       if (edit) {
         const r = await api('updateOrder', { id: edit.order.id, key: edit.key, order, requestId: reqId }, { timeout: 60000 });
+        done = true;
         clearDraft(key);
         showEdited(r);
         return;
       }
-      const r = await api('createOrder', { order, requestId: reqId }, { timeout: 60000 });
-      clearDraft(key);
+      const r = await api('createOrder', { order, requestId: reqId, resume }, { timeout: 60000 });
+      finished(r);
       showSuccess(r);
+      // ця спроба вже була оформлена раніше (відповідь тоді не дійшла) — показуємо те замовлення
+      if (r.duplicate) toast(t('form.alreadyCreated'), 'info', 9000);
     } catch (e) {
       setSubmitting(false);
       if (e instanceof ApiError && e.code === 'BAD_PHONE') {
@@ -650,6 +696,25 @@ function start(album, prices, edit = null) {
   }
   refresh();
   if (q.get('scrollTo') === 'photo') setTimeout(() => scrollToEl(photoSection), 120);
+
+  // Минулого разу відправку почали, але відповіді не дочекались (перезавантаження, закрили браузер,
+  // зник зв'язок) — питаємо сервер, чи замовлення вже створене, щоб не оформити його вдруге.
+  const pending = !edit && loadDraft(key);
+  if (pending && pending.reqId && !closed) checkPending(pending.reqId);
+
+  async function checkPending(id) {
+    setSubmitting(true);
+    try {
+      const c = await api('checkRequest', { requestId: id }, { retries: 2 });
+      if (c.done && c.order) {
+        finished(c.order);
+        showSuccess(c.order);
+        toast(t('form.alreadyCreated'), 'info', 9000);
+        return;
+      }
+    } catch (e) { /* немає зв'язку — id лишається в чернетці, повторна відправка не створить дубля */ }
+    setSubmitting(false);
+  }
 }
 
 // ---- вікна-інструкції ---------------------------------------------------------------
