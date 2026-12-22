@@ -66,7 +66,7 @@ test('новий бланк: «Скринька» лише батькам цьо
   assert.equal(box.unread, 1);
   assert.equal(box.items[0].type, 'blank');
   assert.equal(box.items[0].title, 'Новий бланк: Різдво');
-  assert.match(box.items[0].body, /Відкрито прийом замовлень для садочка 7\. Замовлення приймаються до \d+ [а-яї]+\./);
+  assert.match(box.items[0].body, /Відкрито прийом замовлень для садочка 7\. Замовлення приймаються до \d+ [а-яіїєґ]+\./);
   assert.equal(box.items[0].link, 'orders.html');
   assert.equal(inbox(c).items.length, 0, 'інший садочок не отримує');
   // друге сповіщення, потім «прочитати одне» і «всі»
@@ -106,7 +106,7 @@ test('нагадування: за 3 дні й в останній день — 
   const n = inbox(a).items.filter((x) => x.type === 'deadline');
   assert.equal(n.length, 1);
   assert.equal(n[0].title, 'Скоро кінець прийому замовлень');
-  assert.match(n[0].body, /^«Ялинка» — замовлення приймаються до \d+ [а-яї]+\. Лишилось 3 дні\.$/);
+  assert.match(n[0].body, /^«Ялинка» — замовлення приймаються до \d+ [а-яіїєґ]+\. Лишилось 3 дні\.$/);
   assert.equal(inbox(b).items.filter((x) => x.type === 'deadline').length, 0, 'замовив з акаунта');
   assert.equal(inbox(c).items.filter((x) => x.type === 'deadline').length, 0, 'замовив за телефоном');
   assert.equal(inbox(d).items.length, 0, 'інший садочок');

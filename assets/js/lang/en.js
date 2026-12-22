@@ -1078,5 +1078,10 @@ export default {
   "aal.testNone": "Couldn't send the test",
   "aal.viaEmail": "email",
   "aal.viaTg": "Telegram",
+  "form.alreadyCreated": "This order had already been placed — the reply just didn't arrive back then. No second order was created. To change something, open the order and press “Edit order”.",
+  "form.recentTitle": "You already placed an order in this group {when}",
+  "form.recentToday": "today at {time}",
+  "form.recentYesterday": "yesterday at {time}",
+  "form.recentHint": "If you need another order (for example, for another child), just fill in the form.",
 // __END__
 };

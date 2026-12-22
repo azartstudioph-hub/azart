@@ -1990,3 +1990,10 @@ html.qr-open, html.qr-open body { overflow: hidden; }
 .aal-sub.is-off, .aal .ntf-rows.is-off { opacity: .5; }
 .aal-foot { display: flex; justify-content: flex-start; margin-top: 14px; }
 .aal-test { gap: 6px; }
+
+/* ---------- Форма: нещодавно оформлене замовлення в цій групі ---------- */
+.frecent { margin: 4px 0 22px; }
+.frecent > div { display: flex; flex-direction: column; gap: 3px; }
+.frecent b { color: var(--text); }
+.frecent-link { display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; font-weight: 600; color: var(--accent); text-decoration: none; }
+.frecent-link:hover { text-decoration: underline; }

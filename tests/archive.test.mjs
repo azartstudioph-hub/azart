@@ -27,7 +27,7 @@ const archiveSs = (g) => g.spreadsheets.get(JSON.parse(g.props.ARCHIVE_FILES).sl
 
 test('нові аркуші — лише потрібні колонки; бракує колонки — додається', () => {
   const { g } = env();
-  assert.equal(sheet(g.ss, 'Orders').getMaxColumns(), 23);
+  assert.equal(sheet(g.ss, 'Orders').getMaxColumns(), 24);
   assert.equal(sheet(g.ss, 'OrderItems').getMaxColumns(), 9);
   // старий аркуш без колонки archivedAt і без вільних колонок — колонка дописується
   const al = sheet(g.ss, 'Albums');

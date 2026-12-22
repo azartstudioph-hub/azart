@@ -76,8 +76,10 @@ function start(album, drivePhotos) {
   const persistNow = () => {
     saveDraft(key, { photos: selIds, names: selNames, thumbnails: selThumbs, selectedAt: Date.now(), albumId: album.id });
   };
-  const persist = debounce(persistNow, 250);
+  // вибір зберігаємо одразу (без затримки): перезавантаження чи раптове закриття браузера нічого не губить
+  const persist = persistNow;
   window.addEventListener('pagehide', persistNow);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') persistNow(); });
 
   // ---- розмітка ------------------------------------------------------------------
   const grid = h('div', { id: 'photoGrid' });
