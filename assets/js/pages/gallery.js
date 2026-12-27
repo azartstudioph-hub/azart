@@ -2,9 +2,10 @@
 // URL: gallery.html?album=ID[&group=FOLDER_ID&groupName=Назва][&edit=ID_ЗАМОВЛЕННЯ&key=КЛЮЧ — зміна оформленого замовлення]
 // Вибір одразу зберігається в чернетці замовлення (localStorage), форма підхоплює його при поверненні.
 import { initTheme } from '../theme.js';
-import { t, applyI18n } from '../i18n.js';
-import { h, icon, params, buildUrl, $, clamp, store, debounce } from '../util.js';
-import { api, ApiError } from '../api.js';
+import { t, applyI18n, getLang } from '../i18n.js';
+import { h, icon, params, buildUrl, $, clamp, store, debounce, fmtDateLong } from '../util.js';
+import { cachedApi, ApiError, isAdminLoggedIn } from '../api.js';
+import { groupDeadline, isDateOpen } from '../deadlines.js';
 import { getPhotos, thumbUrl, fallbackThumbUrl } from '../drive.js';
 import { draftKey, editDraftKey, loadDraft, saveDraft, clearSelection } from '../draft.js';
 import { openViewer } from '../viewer.js';
@@ -32,10 +33,13 @@ async function boot() {
   root.replaceChildren(loadingState(t('gallery.loading')));
   try {
     if (!albumId) throw new Error(t('gallery.noAlbum'));
-    const { album } = await api('getAlbum', { id: albumId });
+    const { album } = await cachedApi('getAlbum', { id: albumId });
     const folderId = groupFolderId || album.driveFolderId;
     if (!folderId) throw new Error(t('gallery.noFolder'));
     document.title = `${album.title} — AZART`;
+    // прийом замовлень для цієї групи завершено — обирати фото вже немає сенсу
+    const dl = groupDeadline(album, groupName);
+    if (!editId && !isDateOpen(album, dl) && !isAdminLoggedIn()) { showClosed(album, dl); return; }
     const photos = await getPhotos(folderId);
     start(album, photos);
   } catch (e) {
@@ -45,6 +49,17 @@ async function boot() {
       h('div', { style: { textAlign: 'center', marginTop: '10px' } },
         h('a', { class: 'btn btn-ghost', href: buildUrl('form.html', { album: albumId, group: groupFolderId, groupName, ...editParams }) }, t('gallery.back')))));
   }
+}
+
+function showClosed(album, dl) {
+  root.replaceChildren(h('div', { class: 'container', style: { paddingTop: '40px' } },
+    h('div', { class: 'state' },
+      h('div', { class: 'state-ic' }, icon('lock', 26)),
+      h('h2', null, t('form.closedTitle')),
+      h('p', null, dl ? t('blanks.deadlineClosed', { date: fmtDateLong(dl, getLang()) }) : t('form.closed')),
+      h('div', { class: 'state-actions' },
+        h('a', { class: 'btn btn-primary', href: 'orders.html' }, t('form.closedOther')),
+        h('a', { class: 'btn btn-ghost', href: buildUrl('form.html', { album: album.id, group: groupFolderId, groupName }) }, t('gallery.back'))))));
 }
 
 function start(album, drivePhotos) {
@@ -144,17 +159,24 @@ function start(album, drivePhotos) {
     });
   }
 
+  /** Мініатюра під розмір плитки (з урахуванням щільності екрана), а не завжди 800 px: менше мобільного трафіку. */
+  const thumbFor = (w, h2) => {
+    const need = Math.max(w, h2) * Math.min(window.devicePixelRatio || 1, 2);
+    return [240, 400, 600, 800, 1200].find((s) => s >= need) || 1200;
+  };
+
   function buildCard(photo, width, height, idx) {
     const on = isSel(photo.id);
+    const ts = thumbFor(width, height);
     const img = h('img', { alt: photo.name || '', loading: 'lazy', decoding: 'async', tabindex: '0', width: Math.round(width), height: Math.round(height) });
     let tried = false;
     img.addEventListener('error', () => {
-      if (!tried) { tried = true; img.src = fallbackThumbUrl(photo, 800); return; }
+      if (!tried) { tried = true; img.src = fallbackThumbUrl(photo, ts); return; }
       warning.hidden = false;
     });
     img.addEventListener('click', () => openPhoto(photo));
     img.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); openPhoto(photo); } });
-    img.src = thumbUrl(photo, 800);
+    img.src = thumbUrl(photo, ts);
 
     const btnSize = clamp(Math.min(width, height) * 0.16, 22, 36);
     const offset = Math.max(6, btnSize * 0.3);

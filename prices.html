@@ -32,7 +32,13 @@
 </head>
 <body>
 <div id="site-header"></div>
-<main id="app" class="page"></main>
+<main id="app" class="page">
+<div class="container prices-wrap">
+<!-- заголовок і вступ — одразу в розмітці: пошуковики й повільний інтернет бачать сторінку ще до відповіді сервера -->
+<header class="prices-head"><h1 data-i18n="prices.title">Ціни</h1><p data-i18n="prices.sub">Вартість друку фотографій та електронних фото</p></header>
+<div id="prices-data"></div>
+</div>
+</main>
 <div id="site-footer"></div>
 <noscript><p style="padding:24px;text-align:center">Для роботи сайту потрібен JavaScript. / JavaScript is required.</p></noscript>
 <script type="module" src="assets/js/pages/prices.js"></script>

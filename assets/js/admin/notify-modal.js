@@ -42,7 +42,11 @@ export function openNotifyModal(opts = {}) {
   let tab = opts.tab || 'write';
   const tabsEl = h('div', { class: 'stg-tabs anf-tabs', role: 'tablist' });
   const pane = h('div', { class: 'anf-pane' });
-  const m = openModal({ title: t('anf.title'), size: 'lg', className: 'anf-modal', body: h('div', { class: 'anf-wrap' }, tabsEl, pane) });
+  // ненадісланий текст повідомлення не зникає від випадкового Esc чи кліку повз вікно
+  const m = openModal({
+    title: t('anf.title'), size: 'lg', className: 'anf-modal', body: h('div', { class: 'anf-wrap' }, tabsEl, pane),
+    isDirty: () => !!(draft.title.trim() || draft.body.trim())
+  });
 
   function paintTabs() {
     tabsEl.replaceChildren(...[['write', 'anf.tabWrite', 'send'], ['sent', 'anf.tabSent', 'clock'], ['types', 'anf.tabTypes', 'gear'], ['mine', 'aal.tab', 'user']].map(([id, key, ic]) => {

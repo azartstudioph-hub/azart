@@ -41,10 +41,11 @@ export function loadInbox({ force = false } = {}) {
   if (!getUserToken()) return Promise.resolve(state);
   if (state.loading) return state.loading;
   if (!force && Date.now() - state.loadedAt < 30000) return Promise.resolve(state);
+  // після відповіді (і коли сповіщень немає) панель перемальовується вже без «завантаження»
   state.loading = api('notifList', {}, { auth: false, retries: 0 })
     .then(apply)
-    .catch(() => { state.error = true; emit(); })
-    .then(() => { state.loading = null; return state; });
+    .catch(() => { state.error = true; })
+    .then(() => { state.loading = null; emit(); return state; });
   emit();
   return state.loading;
 }
