@@ -1,7 +1,0 @@
-User-agent: *
-Disallow: /azart/admin.html
-Disallow: /azart/client.html
-Disallow: /azart/print.html
-Disallow: /azart/import.html
-Disallow: /azart/sorter/
-Sitemap: https://azartstudioph-hub.github.io/azart/sitemap.xml
