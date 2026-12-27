@@ -10,6 +10,7 @@ import { phoneLabel } from '../account.js';
 import { kindergartenLabel } from '../domain.js';
 import { formatMoney } from '../pricing.js';
 import { orderRow } from '../order-brief.js';
+import { settleOf } from '../admin/marks.js';
 import { scanButton } from '../qr.js';
 import { loadingState } from '../ui.js';
 
@@ -53,6 +54,20 @@ function fact(label, value) {
 }
 
 function render({ client: c, orders, phoneOrders = [], totals }) {
+  // підсумок для видачі: скільки зібрати готівкою і скільки повернути (оновлюється після відміток)
+  const stats = h('div', { class: 'cl-stats' });
+  const paintStats = () => {
+    const left = orders.filter((o) => !o.archived).map(settleOf);
+    const collect = left.filter((x) => x > 0).reduce((a, b) => a + b, 0);
+    const refund = -left.filter((x) => x < 0).reduce((a, b) => a + b, 0);
+    stats.replaceChildren(...[
+      h('div', { class: 'cl-stat' }, h('b', null, String(totals.count)), h('span', null, plural('cl.ordersWord', totals.count))),
+      h('div', { class: 'cl-stat' }, h('b', null, `${formatMoney(totals.sum)} ${t('common.currency')}`), h('span', null, t('cl.sum'))),
+      h('div', { class: 'cl-stat' }, h('b', null, `${formatMoney(totals.paid)} ${t('common.currency')}`), h('span', null, t('cl.paidCard'))),
+      h('div', { class: 'cl-stat' + (collect ? ' is-collect' : '') }, h('b', null, `${formatMoney(collect)} ${t('common.currency')}`), h('span', null, t('cl.toCollect'))),
+      refund ? h('div', { class: 'cl-stat is-refund' }, h('b', null, `${formatMoney(refund)} ${t('common.currency')}`), h('span', null, t('cl.toRefund'))) : null].filter(Boolean));
+  };
+  paintStats();
   const phone = c.phone ? h('a', { href: 'tel:' + c.phone }, phoneLabel(c.phone)) : null;
   const call = c.phone ? h('a', { class: 'btn btn-primary btn-sm', href: 'tel:' + c.phone }, icon('phone', 16), h('span', null, t('cl.call'))) : null;
   app.replaceChildren(h('div', { class: 'container cl-wrap' },
@@ -70,13 +85,10 @@ function render({ client: c, orders, phoneOrders = [], totals }) {
           fact(t('cl.since'), c.createdAt ? fmtDateShort(c.createdAt) : ''),
           c.status === 'blocked' ? h('div', { class: 'cl-fact' }, h('span', null, t('cl.status')), h('b', { class: 'cl-blocked' }, t('cl.blocked'))) : null),
         h('div', { class: 'cl-btns' }, call, scanButton('btn btn-ghost btn-sm')))),
-    h('div', { class: 'cl-stats' },
-      h('div', { class: 'cl-stat' }, h('b', null, String(totals.count)), h('span', null, plural('cl.ordersWord', totals.count))),
-      h('div', { class: 'cl-stat' }, h('b', null, `${formatMoney(totals.sum)} ${t('common.currency')}`), h('span', null, t('cl.sum'))),
-      h('div', { class: 'cl-stat' }, h('b', null, `${formatMoney(totals.paid)} ${t('common.currency')}`), h('span', null, t('cl.paidCard')))),
+    stats,
     h('section', { class: 'acc-box acc-orders' },
       h('div', { class: 'acc-box-head' }, h('h2', null, t('cl.orders'))),
-      orders.length ? h('div', { class: 'acc-order-list' }, orders.map((o) => orderRow(o, { admin: true, owner: c.name })))
+      orders.length ? h('div', { class: 'acc-order-list' }, orders.map((o) => orderRow(o, { admin: true, owner: c.name, onChange: paintStats })))
         : h('p', { class: 'acc-orders-empty' }, t('cl.noOrders'))),
     // замовлення без акаунта з тим самим номером: номер не підтверджено — фотограф звіряє ім'я
     phoneOrders.length ? h('section', { class: 'acc-box acc-orders cl-phone-orders' },

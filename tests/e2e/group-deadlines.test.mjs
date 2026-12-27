@@ -46,10 +46,10 @@ test('адмінка: «Окремі дати для груп» — групи �
   // група, якої немає в папці, — вручну
   await page.click('text=Додати групу вручну');
   await page.locator('.bm-gdl-item').last().locator('input[type=text]').fill('Група 9');
-  await page.click('.bm-screen:not([hidden]) .bm-ranges-actions .btn-outline');      // «Зберегти» без дати
+  await page.click('.bm-screen:not([hidden]) .bm-ranges-actions .btn-primary');      // «Зберегти» без дати
   assert.match(await page.locator('.bm-screen:not([hidden]) .field-error').textContent(), /Вкажіть дату для групи «Група 9»/);
   await page.locator('.bm-gdl-item').last().locator('.bm-gdl-clear').click();
-  await page.click('.bm-screen:not([hidden]) .bm-ranges-actions .btn-outline');
+  await page.click('.bm-screen:not([hidden]) .bm-ranges-actions .btn-primary');
   await page.waitForSelector('.bm-card');
   assert.match(await page.locator('.bm-gdl-btn').textContent(), /Окремі дати для груп: 2/);
   await page.click('.bm-bar .btn-primary');

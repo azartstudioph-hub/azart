@@ -218,10 +218,18 @@ export function openDeliveryModal(album) {
 
   function showReport(r) {
     const noAcc = r.results.filter((x) => x.status === 'no_account');
+    const msg = (x) => t('dlv.viberText', { name: x.clientName, title: album.title, link: fullLink(x.link) });
     const list = noAcc.map((x) => {
       const copy = h('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, icon('copy', 15), h('span', null, t('dlv.copy')));
       copy.addEventListener('click', async () => { if (await copyText(fullLink(x.link))) toast(t('dlv.copied'), 'success'); });
-      return h('li', null, h('b', null, x.clientName), copy);
+      // «Поділитися у Viber»: Viber відкриється з готовим повідомленням — лишиться обрати контакт
+      const viber = h('a', { class: 'btn btn-ghost btn-sm dlv-viber', href: 'viber://forward?text=' + encodeURIComponent(msg(x)) }, h('span', null, 'Viber'));
+      return h('li', null, h('b', null, x.clientName), h('span', { class: 'dlv-noacc-btns' }, copy, viber));
+    });
+    // усі посилання одним текстом — щоб розіслати разом
+    const copyAll = noAcc.length > 1 ? h('button', { class: 'btn btn-outline btn-sm', type: 'button' }, icon('copy', 15), h('span', null, t('dlv.copyAll'))) : null;
+    if (copyAll) copyAll.addEventListener('click', async () => {
+      if (await copyText(noAcc.map((x) => `${x.clientName}: ${fullLink(x.link)}`).join('\n'))) toast(t('dlv.copiedAll', { n: noAcc.length }), 'success');
     });
     const rm = openModal({
       title: t('dlv.doneTitle'), size: 'sm',
@@ -229,7 +237,7 @@ export function openDeliveryModal(album) {
         h('p', null, t('dlv.doneSent', { n: r.sent })),
         r.skipped ? h('p', null, t('dlv.doneSkipped', { n: r.skipped })) : null,
         r.shareFailed ? h('div', { class: 'note note-warn' }, icon('info', 18), h('span', null, t('dlv.shareFailed', { n: r.shareFailed }))) : null,
-        noAcc.length ? h('div', null, h('p', null, t('dlv.doneNoAcc')), h('ul', { class: 'dlv-noacc' }, ...list)) : null),
+        noAcc.length ? h('div', null, h('p', null, t('dlv.doneNoAcc')), copyAll, h('ul', { class: 'dlv-noacc' }, ...list)) : null),
       actions: [h('button', { class: 'btn btn-primary', type: 'button', onclick: () => rm.close() }, t('common.close'))]
     });
   }

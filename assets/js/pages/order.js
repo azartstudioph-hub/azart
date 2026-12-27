@@ -13,6 +13,7 @@ import { getPhotos, thumbUrl, fallbackThumbUrl } from '../drive.js';
 import { openViewer } from '../viewer.js';
 import { payByCard } from '../payment.js';
 import { qrTile } from '../qr.js';
+import { markButtons } from '../admin/marks.js';
 
 mountLayout({ active: 'orders' });
 
@@ -187,6 +188,8 @@ function sideCard(order, admin, canSeeAll, album, ownerKey) {
       h('span', null, t('order.total')),
       h('b', null, money(order.totalPrice))) : null,
     canSeeAll ? payBlock(order, ownerKey) : null,
+    // фотограф під час видачі: «Отримано готівку» / «Повернуто» і «Видано»
+    admin ? h('div', { class: 'ord-marks' }, h('div', { class: 'ord-label' }, t('mk.title')), markButtons(order)) : null,
     editBlock(order, album, ownerKey),
     order.photosLink ? h('a', { class: 'btn btn-primary ord-photos', href: order.photosLink }, icon('image', 18), h('span', null, t('order.photosLink'))) : null,
     order.isFullSession ? h('div', { class: 'ord-session' }, icon('camera', 18), h('span', null, t('order.fullSession'))) : null,
