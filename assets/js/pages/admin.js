@@ -17,6 +17,7 @@ import { openArchiveModal, dbPercent, warnText } from '../admin/archive-modal.js
 import { openScanner } from '../qr.js';
 import { deadlineView, otherText } from '../deadlines.js';
 import { photoAppButton } from '../admin/photo-app.js';
+import { CONFIG } from '../config.js';
 
 mountLayout({ active: null, account: false });
 document.title = t('admin.title') + ' — AZART';
@@ -204,7 +205,8 @@ function dashboard(data) {
 }
 
 async function load() {
-  const [overview, p] = await Promise.all([api('adminOverview'), api('getPrices')]);
+  // apiUrl — адреса сервера з config.js: сервер запам'ятовує її для повідомлень LiqPay
+  const [overview, p] = await Promise.all([api('adminOverview', { apiUrl: CONFIG.API_URL }), api('getPrices')]);
   return { albums: overview.albums, prices: p.prices, db: overview.db || null };
 }
 

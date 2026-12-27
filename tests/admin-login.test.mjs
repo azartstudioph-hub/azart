@@ -55,10 +55,13 @@ test('без GOOGLE_CLIENT_ID — NOT_CONFIGURED; пароль на сервер
   assert.match(p.error.message, /Google/);
 });
 
-test('забагато невдалих спроб — TOO_MANY', () => {
+test('забагато невдалих спроб — TOO_MANY для чужого акаунта; адміністратора це не блокує', () => {
   const g = gas();
   for (let i = 0; i < 10; i++) login(g, 'stranger@example.com');
-  assert.equal(login(g, 'azartstudioph@gmail.com').error.code, 'TOO_MANY');
+  assert.equal(login(g, 'stranger@example.com').error.code, 'TOO_MANY');
+  // сміттєві токени теж не блокують вхід
+  for (let i = 0; i < 15; i++) g.post({ action: 'login', credential: 'garbage' + i });
+  assert.ok(login(g, 'azartstudioph@gmail.com').ok, 'адміністратор входить');
 });
 
 test('вхід діє 90 днів і подовжується, поки адміністратор працює', () => {

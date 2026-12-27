@@ -21,6 +21,7 @@ function doPost(e) {
     try { return liqpayCallback_(form.data, form.signature); }
     catch (err) { console.error('LiqPay callback: ' + (err && err.stack ? err.stack : err)); return ContentService.createTextOutput('error'); }
   }
+  var actionName = '';
   try {
     var raw = (e && e.postData && e.postData.contents) || '';
     if (!raw) fail_('BAD_REQUEST', 'Порожній запит');
@@ -30,6 +31,7 @@ function doPost(e) {
     if (!req || typeof req !== 'object') fail_('BAD_REQUEST', 'Некоректний запит');
 
     var action = String(req.action || '');
+    actionName = action.slice(0, 40);
     var routes = routes_();
     var route = Object.prototype.hasOwnProperty.call(routes, action) ? routes[action] : null;
     if (!route) fail_('BAD_REQUEST', 'Невідома дія: ' + action.slice(0, 40));
@@ -44,9 +46,13 @@ function doPost(e) {
     return json_(out);
   } catch (err) {
     if (err instanceof ApiError_) {
+      // таблиця довго зайнята — ознака перевантаження: адміністратор має про це знати
+      if (err.code === 'BUSY') logEvent_('warn', 'api', 'Сервер був зайнятий понад 25 с', 'Дія: ' + actionName + '. Якщо таке повторюється — замовлень стало забагато для однієї таблиці або завис фоновий запуск.', '');
       return json_({ ok: false, error: { code: err.code, message: err.message } });
     }
     console.error('API error: ' + (err && err.stack ? err.stack : err));
+    logEvent_('error', 'api', 'Помилка сервера: ' + String((err && err.message) || err).slice(0, 120),
+      String((err && err.stack) || '').slice(0, 900), '');
     return json_({ ok: false, error: { code: 'INTERNAL', message: 'Внутрішня помилка сервера' } });
   }
 }
@@ -101,6 +107,8 @@ function routes_() { return {
   myOrders:         { fn: apiMyOrders_ },
   // адміністратор
   adminOverview:    { fn: apiAdminOverview_, admin: true },
+  adminLogoutAll:   { fn: apiAdminLogoutAll_, admin: true },
+  adminEvents:      { fn: apiAdminEvents_, admin: true },
   clientCard:       { fn: apiClientCard_, admin: true },
   saveAlbum:        { fn: apiSaveAlbum_, admin: true },
   deleteAlbum:      { fn: apiDeleteAlbum_, admin: true },
@@ -197,12 +205,18 @@ function renewToken_(token) {
   }
 }
 
+/**
+ * Обмеження частоти: не більше max за фіксоване вікно windowSec (вікна рахуються від початку години/хвилини).
+ * Лічильник не продовжується з кожним запитом: навіть при рівномірному потоці замовлень у вечір дедлайну
+ * нове вікно починається з нуля.
+ */
 function rateLimit_(bucket, max, windowSec) {
   var cache = CacheService.getScriptCache();
-  var key = 'rl:' + bucket;
+  var slot = Math.floor(Date.now() / 1000 / windowSec);
+  var key = 'rl:' + bucket + ':' + slot;
   var n = Number(cache.get(key) || 0);
   if (n >= max) return false;
-  cache.put(key, String(n + 1), windowSec);
+  cache.put(key, String(n + 1), windowSec + 5);
   return true;
 }
 
@@ -260,25 +274,33 @@ function apiLogin_(req) {
   if (!admins.length) {
     fail_('NOT_CONFIGURED', 'Не вдалося визначити адміністратора: додайте властивість скрипта ADMIN_EMAILS з вашою адресою Gmail.');
   }
+  // Сміттєві чи застарілі токени не блокують вхід адміністратора: підробити підпис Google неможливо,
+  // тож рахуємо лише справжні входи Google з чужого акаунта. Перевірки самі по собі обмежені за частотою.
+  if (!rateLimit_('adminlogin', 60, 60)) fail_('TOO_MANY', 'Забагато спроб входу. Зачекайте хвилину.');
   var credential = typeof req.credential === 'string' ? req.credential : '';
-  if (!credential || credential.length > 4000) loginFailed_(cache, fails, 'BAD_CREDENTIAL', 'Не вдалося перевірити вхід Google. Спробуйте ще раз.');
+  if (!credential || credential.length > 4000) fail_('BAD_CREDENTIAL', 'Не вдалося перевірити вхід Google. Спробуйте ще раз.');
 
   var info = googleTokenInfo_(credential);
-  if (!info) loginFailed_(cache, fails, 'BAD_CREDENTIAL', 'Не вдалося перевірити вхід Google. Спробуйте ще раз.');
+  if (!info) fail_('BAD_CREDENTIAL', 'Не вдалося перевірити вхід Google. Спробуйте ще раз.');
   if (String(info.aud) !== clientId) {
-    loginFailed_(cache, fails, 'BAD_CREDENTIAL', 'Вхід призначений для іншого застосунку: GOOGLE_CLIENT_ID на сервері не збігається з config.js сайту.');
+    fail_('BAD_CREDENTIAL', 'Вхід призначений для іншого застосунку: GOOGLE_CLIENT_ID на сервері не збігається з config.js сайту.');
   }
   var iss = String(info.iss || '');
   var exp = Number(info.exp || 0);
   if ((iss !== 'accounts.google.com' && iss !== 'https://accounts.google.com') || !(exp > Math.floor(Date.now() / 1000))) {
-    loginFailed_(cache, fails, 'BAD_CREDENTIAL', 'Вхід Google застарів. Спробуйте ще раз.');
+    fail_('BAD_CREDENTIAL', 'Вхід Google застарів. Спробуйте ще раз.');
   }
   var email = String(info.email || '').toLowerCase();
   var verified = info.email_verified === true || info.email_verified === 'true';
   if (!email || !verified || admins.indexOf(email) < 0) {
-    loginFailed_(cache, fails, 'FORBIDDEN', 'Акаунт ' + (email || '(без адреси)') + ' не має доступу адміністратора.');
+    // чужий акаунт блокується окремо — адміністратора чужі спроби не зачіпають
+    var key = 'loginFails:' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, email || '-')).slice(0, 22);
+    var mine = Number(cache.get(key) || 0);
+    if (mine >= AZART.LOGIN_MAX_FAILS) fail_('TOO_MANY', 'Забагато невдалих спроб. Зачекайте кілька хвилин.');
+    cache.put(key, String(mine + 1), AZART.LOGIN_WINDOW_SEC);
+    Utilities.sleep(300);
+    fail_('FORBIDDEN', 'Акаунт ' + (email || '(без адреси)') + ' не має доступу адміністратора.');
   }
-  cache.remove('loginFails');
   return makeToken_();
 }
 
@@ -329,7 +351,20 @@ function dateOpen_(deadline) {
 function groupDeadline_(album, groupName) {
   var k = groupKey_(groupName);
   var list = album.groupDeadlines || [];
-  if (k) for (var i = 0; i < list.length; i++) if (groupKey_(list[i].group) === k) return list[i].deadline;
+  if (k) {
+    var i;
+    for (i = 0; i < list.length; i++) if (groupKey_(list[i].group) === k) return list[i].deadline;
+    // «Група1», «група №1», «Група 1 » — та сама група: порівнюємо без пробілів і знаків
+    var compact = function (x) { return groupKey_(x).replace(/[^0-9a-zа-яіїєґ]/g, ''); };
+    var c = compact(groupName);
+    for (i = 0; i < list.length; i++) if (c && compact(list[i].group) === c) return list[i].deadline;
+    // інакше — за номером групи, якщо такий номер в окремих датах один
+    var n = groupNo_(groupName);
+    if (n) {
+      var same = list.filter(function (g) { return groupNo_(g.group) === n; });
+      if (same.length === 1) return same[0].deadline;
+    }
+  }
   return String(album.deadline || '').slice(0, 10);
 }
 
@@ -436,11 +471,24 @@ function maskPhone_(phone) {
   return s.slice(0, 3) + new Array(s.length - 4).join('•') + s.slice(-2);
 }
 
+/**
+ * Як показувати чужі замовлення тим, хто не адміністратор і не власник:
+ * 'short' — «Прізвище І.» (за замовчуванням), 'hidden' — без імен, лише кількість.
+ * Повні імена бачать лише адміністратор і сам власник замовлення.
+ */
+function publicNameMode_() {
+  return getSettings_().publicNameMode === 'hidden' ? 'hidden' : 'short';
+}
+
+/** Коротко про замовлення. nameMode: 'full' — усе (адміністратор, власник); 'short' / 'hidden' — для сторонніх. */
 function orderSummary_(o, nameMode) {
+  var full = nameMode === 'full';
   return {
     id: o.id,
-    clientName: nameMode === 'short' ? maskName_(o.clientName) : o.clientName,
-    totalPrice: o.totalPrice, totalPhotos: o.totalPhotos, status: o.status,
+    clientName: full ? o.clientName : nameMode === 'hidden' ? '' : maskName_(o.clientName),
+    // суму чужого замовлення стороннім не показуємо — лише кількість фото
+    totalPrice: full ? o.totalPrice : null,
+    totalPhotos: o.totalPhotos, status: o.status,
     groupFolderId: o.groupFolderId, groupName: o.groupName,
     isFullSession: o.isFullSession, createdAt: o.createdAt
   };
@@ -553,7 +601,7 @@ function isMyOrder_(o, me) {
 function apiListOrders_(req) {
   var albumId = String(req.albumId || '');
   var groupId = req.groupFolderId === undefined || req.groupFolderId === null ? null : String(req.groupFolderId);
-  var mode = getSettings_().publicNameMode;
+  var mode = publicNameMode_();
   var admin = isAdmin_(req.token);
   var hidden = admin ? null : hiddenOrders_();
   var me = !admin && req.utoken ? currentUser_(req) : null;
@@ -570,16 +618,21 @@ function apiListOrders_(req) {
     if (mine) { s.mine = true; s.hidden = !!hide; }
     out.push(s);
   });
-  return { orders: out, admin: admin };
+  return { orders: out, admin: admin, nameMode: admin ? 'full' : mode };
 }
 
 function apiGetOrder_(req) {
   var id = String(req.id || '');
-  if (!id) fail_('BAD_REQUEST', 'Не вказано замовлення');
+  if (!id || id.length > 64 || !/^[\w-]+$/.test(id)) fail_('BAD_REQUEST', 'Не вказано замовлення');
   var order = null;
   readAll_(SHEETS.ORDERS).some(function (o) { if (o.id === id) { order = o; return true; } return false; });
-  // старі бланки переносяться в архів — посилання на замовлення має працювати й далі
-  var arch = order ? null : archiveFindOrder_(id);
+  // старі бланки переносяться в архів — посилання на замовлення має працювати й далі.
+  // Пошук в архіві читає всі його файли, тому вигадані номери обмежені за частотою.
+  var arch = null;
+  if (!order) {
+    if (!rateLimit_('archlookup', 60, 60)) fail_('TOO_MANY', 'Забагато запитів. Спробуйте за хвилину.');
+    arch = archiveFindOrder_(id);
+  }
   if (arch) order = arch.order;
   if (!order) fail_('NOT_FOUND', 'Замовлення не знайдено');
 
@@ -595,11 +648,12 @@ function apiGetOrder_(req) {
     .map(itemOut_);
 
   var album = arch ? arch.album : findAlbum_(order.albumId);
-  var summary = orderSummary_(order, full ? 'full' : getSettings_().publicNameMode);
-  summary.phone = full ? order.phone : maskPhone_(order.phone);
+  var summary = orderSummary_(order, full ? 'full' : publicNameMode_());
+  // стороннім — лише фото й кількість: без телефону, коментаря та цін
+  summary.phone = full ? order.phone : '';
   summary.comment = full ? order.comment : '';
-  summary.commentHidden = !full && !!order.comment;
-  summary.items = items;
+  summary.commentHidden = false;
+  summary.items = full ? items : items.map(function (i) { var c = {}; for (var k in i) c[k] = i[k]; c.price = null; return c; });
   summary.canSeeAll = full;
   summary.admin = admin;
   if (full) {
@@ -671,14 +725,73 @@ function validateOrder_(album, input) {
   };
 }
 
+/** Папки груп бланка на Google Диску (кеш 30 хв): [{ id, name }]; null — Диск зараз не відповів. */
+function albumGroupFolders_(album, fresh) {
+  if (!album || !album.driveFolderId) return null;
+  var cache = CacheService.getScriptCache();
+  var key = 'agf:' + album.driveFolderId;
+  if (!fresh) {
+    var hit = cache.get(key);
+    if (hit) { try { return JSON.parse(hit); } catch (e) { /* перечитуємо */ } }
+  }
+  try {
+    var list = (driveChildren_([album.driveFolderId], 'folders')[album.driveFolderId] || [])
+      .map(function (f) { return { id: String(f.id), name: String(f.name || '') }; });
+    try { cache.put(key, JSON.stringify(list), 1800); } catch (e) { /* завеликий — без кешу */ }
+    return list;
+  } catch (e) {
+    console.warn('Групи бланка з Диска: ' + (e && e.message));
+    return null;
+  }
+}
+
+/**
+ * Група замовлення: папка має справді належати бланку, а назва береться з Диска, а не з запиту.
+ * Так кінцеву дату групи не обійти, вписавши «Група1» замість «Група 1».
+ * Якщо Диск недоступний — довіряємо сторінці (замовлення важливіші), адміністратору — завжди.
+ */
+function resolveGroup_(album, folderId, name, admin) {
+  var list = albumGroupFolders_(album, false);
+  if (!list) return { folderId: folderId, name: name };
+  var find = function (l) { for (var i = 0; i < (l || []).length; i++) if (l[i].id === folderId) return l[i]; return null; };
+  if (folderId) {
+    var g = find(list) || find(albumGroupFolders_(album, true));
+    if (g) return { folderId: g.id, name: cleanGroupName_(g.name) };
+    if (admin) return { folderId: folderId, name: name };
+    fail_('BAD_GROUP', 'Групу не знайдено в цьому бланку. Оновіть сторінку й оберіть групу ще раз.');
+  }
+  if (list.length && !admin) fail_('BAD_GROUP', 'Оберіть свою групу й відкрийте форму ще раз.');
+  return { folderId: '', name: name };
+}
+
+/** Знімок цін на момент оформлення: зміна замовлення рахується за ним. */
+function priceSnapshot_(prices) {
+  var out = {};
+  Object.keys(PRICE_DEFAULTS).forEach(function (k) { out[k] = Number(prices[k]); });
+  return out;
+}
+
+/** Ціни для перерахунку замовлення: ті, що діяли під час оформлення (нові ключі — поточні). */
+function orderPrices_(order) {
+  var now = getPrices_();
+  var snap = order && order.priceSnap;
+  if (!snap || typeof snap !== 'object') return now;
+  var out = {};
+  Object.keys(now).forEach(function (k) { out[k] = isFinite(Number(snap[k])) && snap[k] !== null && snap[k] !== undefined ? Number(snap[k]) : now[k]; });
+  return out;
+}
+
 function apiCreateOrder_(req) {
   var input = req.order;
   if (!input || typeof input !== 'object') fail_('BAD_REQUEST', 'Порожнє замовлення');
   var reqId = req.requestId ? String(req.requestId) : '';
   if (reqId && !/^[\w-]{8,64}$/.test(reqId)) fail_('BAD_REQUEST', 'Некоректний requestId');
-  if (!rateLimit_('createOrder', 90, 60)) fail_('TOO_MANY', 'Забагато запитів. Спробуйте за хвилину.');
   var admin = isAdmin_(req.token);
   var user = req.utoken ? currentUser_(req) : null;
+  // група — до замка: перевірка на Диску може тривати секунду
+  var pre = findAlbum_(input.albumId);
+  var group = pre ? resolveGroup_(pre, str_(input.groupFolderId, AZART.LIMITS.maxFolderId).trim(),
+    cleanGroupName_(str_(input.groupName, AZART.LIMITS.maxGroupName)), admin) : null;
 
   return withLock_(function () {
     var cache = CacheService.getScriptCache();
@@ -693,15 +806,21 @@ function apiCreateOrder_(req) {
     }
 
     var album = findAlbum_(input.albumId);
-    if (!album) fail_('NOT_FOUND', 'Бланк не знайдено');
+    if (!album || !group) fail_('NOT_FOUND', 'Бланк не знайдено');
     // кінцева дата — для групи замовлення (у групи може бути своя)
-    if (!admin && !isOpenFor_(album, cleanGroupName_(str_(input.groupName, AZART.LIMITS.maxGroupName))) &&
-        getSettings_().acceptAfterDeadline !== 'yes') {
+    if (!admin && !isOpenFor_(album, group.name) && getSettings_().acceptAfterDeadline !== 'yes') {
       fail_('CLOSED', 'Прийом замовлень за цим бланком завершено');
     }
 
-    var clean = validateOrder_(album, input);
-    var calc = calcOrder_(getPrices_(), album, clean.items, clean.isFullSession);
+    var data = {};
+    for (var k in input) if (Object.prototype.hasOwnProperty.call(input, k)) data[k] = input[k];
+    data.groupFolderId = group.folderId;
+    data.groupName = group.name;
+    var clean = validateOrder_(album, data);
+    // ліміт рахуємо лише для справжніх замовлень (після перевірки даних): сміттєві запити його не вичерпують
+    if (!admin && !rateLimit_('createOrder', 120, 60)) fail_('TOO_MANY', 'Забагато замовлень за хвилину. Спробуйте ще раз за хвилину.');
+    var prices = getPrices_();
+    var calc = calcOrder_(prices, album, clean.items, clean.isFullSession);
 
     var id = newId_();
     var secret = newSecret_();
@@ -721,7 +840,7 @@ function apiCreateOrder_(req) {
         comment: clean.comment, status: AZART.STATUSES[0], groupFolderId: clean.groupFolderId,
         groupName: clean.groupName, createdAt: createdAt, totalPrice: calc.total,
         totalPhotos: calc.totalPhotos, isFullSession: calc.fullSession, userId: user ? user.id : '',
-        requestId: reqId
+        requestId: reqId, priceSnap: priceSnapshot_(prices)
       }]);
     } catch (e) {
       try { deleteWhere_(SHEETS.ITEMS, function (r) { return r.orderId === id; }); } catch (e2) { /* ignore */ }
@@ -737,6 +856,18 @@ function apiCreateOrder_(req) {
     if (reqId) cache.put('rq:' + reqId, JSON.stringify(result), AZART.IDEMPOTENCY_TTL_SEC);
     return result;
   });
+}
+
+/** Ті самі позиції в тому самому порядку (фото, тип, розмір, формат — як його збереже сервер, кількість). */
+function sameItems_(oldItems, newItems) {
+  if (oldItems.length !== newItems.length) return false;
+  for (var i = 0; i < oldItems.length; i++) {
+    var a = oldItems[i], b = newItems[i];
+    if (String(a.photoNumber) !== String(b.photoNumber) || String(a.photoType) !== String(b.photoType) ||
+        normSize_(a.photoSize) !== normSize_(b.photoSize) || String(a.photoFormat) !== String(b.savedFormat || b.photoFormat) ||
+        Number(a.count) !== Number(b.count)) return false;
+  }
+  return true;
 }
 
 /** Замовлення, створене спробою з цим requestId (або null). */
@@ -788,7 +919,6 @@ function apiUpdateOrder_(req) {
   if (!input || typeof input !== 'object') fail_('BAD_REQUEST', 'Порожнє замовлення');
   var reqId = req.requestId ? String(req.requestId) : '';
   if (reqId && !/^[\w-]{8,64}$/.test(reqId)) fail_('BAD_REQUEST', 'Некоректний requestId');
-  if (!rateLimit_('updateOrder', 90, 60)) fail_('TOO_MANY', 'Забагато запитів. Спробуйте за хвилину.');
   var admin = isAdmin_(req.token);
   var user = req.utoken ? currentUser_(req) : null;
 
@@ -818,23 +948,34 @@ function apiUpdateOrder_(req) {
     var clean = validateOrder_(album, data);
     clean.groupFolderId = order.groupFolderId;
     clean.groupName = order.groupName;
-    var calc = calcOrder_(getPrices_(), album, clean.items, clean.isFullSession);
+    if (!rateLimit_('updateOrder', 120, 60)) fail_('TOO_MANY', 'Забагато запитів. Спробуйте за хвилину.');
 
     var prevTotal = Number(order.totalPrice) || 0;
     // замовлення, оплачене до появи змін: запам'ятовуємо, скільки саме сплачено
     if (order.payStatus === 'paid' && !(Number(order.payAmount) > 0)) order.payAmount = prevTotal;
 
-    // спершу нові позиції, потім прибираємо старі: збій посередині не лишить замовлення порожнім
-    var oldIds = {};
-    readAll_(SHEETS.ITEMS).forEach(function (i) { if (i.orderId === order.id) oldIds[i.id] = true; });
-    appendRows_(SHEETS.ITEMS, calc.items.map(function (it, i) {
-      return {
-        id: newId_(), orderId: order.id, photoNumber: it.photoNumber, photoType: it.photoType,
-        photoSize: it.photoSize, photoFormat: it.savedFormat, position: i + 1,
-        count: it.count, price: it.price
-      };
-    }));
-    deleteWhere_(SHEETS.ITEMS, function (i) { return oldIds[i.id] === true; });
+    var oldItems = readAll_(SHEETS.ITEMS).filter(function (i) { return i.orderId === order.id; })
+      .sort(function (a, b) { return a.position - b.position; });
+    // рахуємо за цінами на момент оформлення, а не за теперішніми
+    var calc = calcOrder_(orderPrices_(order), album, clean.items, clean.isFullSession);
+    // позиції ті самі (клієнт виправив лише ім'я, телефон чи коментар) — суму й позиції не чіпаємо взагалі
+    var same = !!order.isFullSession === !!calc.fullSession && sameItems_(oldItems, calc.items);
+    if (same) {
+      calc.total = prevTotal;
+      calc.totalPhotos = Number(order.totalPhotos) || 0;
+    } else {
+      // спершу нові позиції, потім прибираємо старі: збій посередині не лишить замовлення порожнім
+      var oldIds = {};
+      oldItems.forEach(function (i) { oldIds[i.id] = true; });
+      appendRows_(SHEETS.ITEMS, calc.items.map(function (it, i) {
+        return {
+          id: newId_(), orderId: order.id, photoNumber: it.photoNumber, photoType: it.photoType,
+          photoSize: it.photoSize, photoFormat: it.savedFormat, position: i + 1,
+          count: it.count, price: it.price
+        };
+      }));
+      deleteWhere_(SHEETS.ITEMS, function (i) { return oldIds[i.id] === true; });
+    }
 
     order.clientName = clean.clientName;
     order.phone = clean.phone;
@@ -843,6 +984,8 @@ function apiUpdateOrder_(req) {
     order.totalPhotos = calc.totalPhotos;
     order.isFullSession = calc.fullSession;
     order.editedAt = iso_();
+    // старе замовлення без знімка цін: далі рахуємо за цінами цієї зміни
+    if (!order.priceSnap || typeof order.priceSnap !== 'object') order.priceSnap = priceSnapshot_(getPrices_());
     if (dueOf_(order) <= 0) order.dueMethod = '';
     writeRow_(SHEETS.ORDERS, order);
 

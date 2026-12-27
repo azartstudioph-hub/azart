@@ -290,6 +290,7 @@ function createGas(opts = {}) {
         const spec = { fn };
         const b = {
           timeBased: () => b, everyDays: (n) => { spec.everyDays = n; return b; }, atHour: (h) => { spec.atHour = h; return b; },
+          everyMinutes: (n) => { spec.everyMinutes = n; return b; }, everyHours: (n) => { spec.everyHours = n; return b; },
           inTimezone: (tz) => { spec.tz = tz; return b; }, nearMinute: () => b, after: (ms) => { spec.after = ms; return b; },
           create: () => { const t = { spec, getHandlerFunction: () => fn, getUniqueId: () => String(triggers.length) }; triggers.push(t); return t; }
         };

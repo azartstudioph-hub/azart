@@ -209,12 +209,17 @@ function inDb_(ss, fn) {
   try { return fn(); } finally { DB_.ss = prev.ss; DB_.headers = prev.headers; }
 }
 
-/** Повністю переписує рядок (об'єкт має містити __row з readAll_). */
+/**
+ * Повністю переписує рядок (об'єкт має містити __row з readAll_).
+ * Текстові колонки щоразу отримують формат «@»: інакше в старих рядках колонок, доданих пізніше,
+ * ім'я на кшталт «=IMPORTDATA(...)» стало б формулою, а телефон — числом.
+ */
 function writeRow_(name, obj) {
   var sh = sheet_(name);
   var hs = headers_(sh, name);
   var types = typeMap_(name);
   var row = toRow_(hs, types, obj);
+  textRuns_(hs, types).forEach(function (r) { sh.getRange(obj.__row, r[0], 1, r[1]).setNumberFormat('@'); });
   sh.getRange(obj.__row, 1, 1, hs.length).setValues([row]);
 }
 
@@ -251,14 +256,75 @@ function deleteWhere_(name, shouldDelete) {
 // ---------------------------------------------------------------
 
 function withLock_(fn) {
+  if (DB_.locked) return fn();                  // уже під замком (вкладений виклик)
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(AZART.LOCK_WAIT_MS)) fail_('BUSY', 'Сервер зайнятий, спробуйте ще раз за кілька секунд.');
+  DB_.locked = true;
   try {
     // Кеш заголовків і таблиці діє лише в межах одного виклику.
     return fn();
   } finally {
+    DB_.locked = false;
     lock.releaseLock();
   }
+}
+
+// ---------------------------------------------------------------
+// Журнал подій для адміністратора (аркуш Events)
+// ---------------------------------------------------------------
+
+var EVENTS_ = { QUEUE_PROP: 'EVENTS_QUEUE', QUEUE_MAX: 25, PER_HOUR: 150, DEDUPE_SEC: 600, KEEP_DAYS: 120 };
+
+/**
+ * Записує подію: збій оплати, пошти, Telegram, фонового запуску тощо. Адміністратор бачить їх у «Звітах».
+ * Ніколи не кидає винятків. Однакова подія частіше ніж раз на 10 хвилин не дублюється.
+ * Якщо таблиця зайнята, подія чекає в черзі (властивість скрипта) і запишеться наступним разом.
+ */
+function logEvent_(level, kind, title, details, ref) {
+  try {
+    console.log('[' + level + '] ' + kind + ': ' + title + (details ? ' — ' + details : ''));
+    var cache = CacheService.getScriptCache();
+    var sig = 'ev:' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, kind + '|' + title + '|' + (ref || ''))).slice(0, 22);
+    if (cache.get(sig)) return false;
+    cache.put(sig, '1', EVENTS_.DEDUPE_SEC);
+    if (!rateLimit_('events', EVENTS_.PER_HOUR, 3600)) return false;
+    var row = {
+      id: newId_(), at: iso_(), level: level === 'error' || level === 'warn' ? level : 'info',
+      kind: str_(kind, 20), title: str_(title, 200), details: str_(details, 1000), ref: str_(ref, 100)
+    };
+    if (DB_.locked) { appendRows_(SHEETS.EVENTS, [row]); return true; }
+    var lock = LockService.getScriptLock();
+    if (lock.tryLock(3000)) {
+      DB_.locked = true;
+      try { appendRows_(SHEETS.EVENTS, queuedEvents_(true).concat([row])); }
+      finally { DB_.locked = false; lock.releaseLock(); }
+      return true;
+    }
+    var q = queuedEvents_(false);
+    q.push(row);
+    setProp_(EVENTS_.QUEUE_PROP, JSON.stringify(q.slice(-EVENTS_.QUEUE_MAX)));
+    return true;
+  } catch (e) {
+    try { console.error('Подію не записано: ' + (e && e.message)); } catch (e2) { /* нічого */ }
+    return false;
+  }
+}
+
+/** Події, що чекали в черзі; take — забрати їх із черги. */
+function queuedEvents_(take) {
+  var raw = prop_(EVENTS_.QUEUE_PROP);
+  if (!raw) return [];
+  var q = [];
+  try { q = JSON.parse(raw) || []; } catch (e) { q = []; }
+  if (take) setProp_(EVENTS_.QUEUE_PROP, '');
+  return Array.isArray(q) ? q : [];
+}
+
+/** Записати події з черги (викликати під withLock_). */
+function flushEvents_() {
+  var q = queuedEvents_(true);
+  if (q.length) appendRows_(SHEETS.EVENTS, q);
+  return q.length;
 }
 
 function newId_() { return Utilities.getUuid(); }
@@ -285,6 +351,8 @@ function savePrices_(input) {
   var toAppend = [];
   Object.keys(PRICE_DEFAULTS).forEach(function (k) {
     if (!Object.prototype.hasOwnProperty.call(input, k)) return;
+    // порожнє поле — «не змінювати», а не 0 грн (інакше стерта випадково ціна зробила б фото безкоштовними)
+    if (input[k] === '' || input[k] === null || input[k] === undefined) return;
     var n = Number(input[k]);
     if (!isFinite(n) || n < 0 || n > 1000000) fail_('BAD_REQUEST', 'Некоректне значення ціни: ' + k);
     n = Math.round(n * 100) / 100;
@@ -309,5 +377,6 @@ function getSettings_() {
   readAll_(SHEETS.SETTINGS).forEach(function (r) {
     if (Object.prototype.hasOwnProperty.call(SETTINGS_DEFAULTS, r.key)) out[r.key] = r.value;
   });
+  if (out.publicNameMode !== 'hidden') out.publicNameMode = 'short';
   return out;
 }

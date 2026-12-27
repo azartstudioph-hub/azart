@@ -44,7 +44,7 @@ test('Мої замовлення: лише свої, з посиланням і
   assert.equal(code(call('myOrders', {})), 'UNAUTHORIZED_USER');
 });
 
-test('Картка клієнта: лише адміністратору; замовлення з акаунта й за телефоном, суми, архів', () => {
+test('Картка клієнта: лише адміністратору; замовлення з акаунта, окремо — за телефоном (звірити ім\'я), суми, архів', () => {
   const { g, call, token, albums, reg, order } = env();
   const olena = reg('Коваленко Олена', '0681110001');
   order(olena, albums.a1.id, '0681110001', 'Коваленко Олена');
@@ -58,16 +58,19 @@ test('Картка клієнта: лише адміністратору; зам
   let d = ok(call('clientCard', { token, c: id }));
   assert.equal(d.client.name, 'Коваленко Олена');
   assert.equal(d.client.phone, '+380681110001');
-  assert.equal(d.orders.length, 2);
-  assert.deepEqual(d.orders.map((o) => o.byPhone).sort(), [false, true]);
-  assert.equal(d.totals.count, 2);
-  assert.equal(d.totals.sum, d.orders[0].totalPrice + d.orders[1].totalPrice);
+  // телефон при реєстрації не підтверджується: замовлення без акаунта з тим самим номером — окремим списком
+  assert.equal(d.orders.length, 1);
+  assert.equal(d.orders[0].byPhone, false);
+  assert.equal(d.phoneOrders.length, 1);
+  assert.equal(d.phoneOrders[0].clientName, 'Коваленко Софійка');
+  assert.equal(d.totals.count, 1);
+  assert.equal(d.totals.sum, d.orders[0].totalPrice);
   assert.equal(d.totals.paid, 0);
   // старий бланк в архіві: замовлення видно і в картці, і в кабінеті (на запит)
   g.advance(60 * 86400000);
   ok(call('archiveAlbums', { token, ids: [albums.a1.id] }));
   d = ok(call('clientCard', { token, c: id }));
-  assert.equal(d.orders.length, 2);
+  assert.equal(d.orders.length + d.phoneOrders.length, 2);
   assert.equal(d.orders.filter((o) => o.archived).length, 1);
   const mine = ok(call('myOrders', { utoken: olena.token }));
   assert.equal(mine.orders.length, 0);

@@ -1,7 +1,8 @@
 // Список замовлень бланка (за потреби — однієї групи).
-// Усі бачать імена й суми карток; загальну суму та кнопку «Друкувати» бачить лише адміністратор.
+// Сторонні бачать скорочені імена (або лише кількість) і кількість фото — без сум і телефонів;
+// повністю — адміністратор і власник свого замовлення. Загальну суму та «Друкувати» бачить лише адміністратор.
 import { mountLayout } from '../layout.js';
-import { t } from '../i18n.js';
+import { t, plural } from '../i18n.js';
 import { h, icon, params, buildUrl, initials, debounce, $ } from '../util.js';
 import { api, logout } from '../api.js';
 import { loadInto } from '../ui.js';
@@ -29,11 +30,13 @@ app.append(h('div', { class: 'container aord-wrap' },
 function orderCard(o, admin) {
   return h('article', { class: 'aord-card' },
     h('div', { class: 'aord-who' },
-      h('span', { class: 'aord-ava', 'aria-hidden': 'true' }, initials(o.clientName)),
-      h('h2', { class: 'aord-name' }, o.clientName || '—'),
+      h('span', { class: 'aord-ava', 'aria-hidden': 'true' }, o.clientName ? initials(o.clientName) : icon('user', 18)),
+      h('h2', { class: 'aord-name' }, o.clientName || t('aorders.anon')),
       o.hidden ? h('span', { class: 'aord-hidden', title: t('aorders.hiddenMine') }, icon('lock', 14), h('span', null, t('aorders.hiddenMine'))) : null),
     h('div', { class: 'aord-mid' },
-      h('div', { class: 'aord-sum' }, money(o.totalPrice)),
+      o.totalPrice === null || o.totalPrice === undefined
+        ? h('div', { class: 'aord-sum aord-sum-photos' }, plural('acc.photos', o.totalPhotos || 0))
+        : h('div', { class: 'aord-sum' }, money(o.totalPrice)),
       o.paid ? h('span', { class: 'paid-badge' }, icon('checkBold', 15), h('span', null, t('pay.paid'))) : null,
       // змінене після оплати: доплата або повернення (бачить лише адміністратор)
       o.due > 0 ? h('span', { class: 'due-tag is-extra' }, t(o.dueMethod === 'cash' ? 'print.extraCash' : 'print.extra', { sum: money(o.due) })) : null,

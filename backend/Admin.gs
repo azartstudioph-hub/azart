@@ -6,7 +6,14 @@
 // Огляд
 // ---------------------------------------------------------------
 
-function apiAdminOverview_() {
+function apiAdminOverview_(req) {
+  // адреса сервера з config.js сайту — для повідомлень LiqPay (так вони не підуть на інше розгортання)
+  try { if (req && req.apiUrl) rememberServerUrl_(req.apiUrl); } catch (e) { /* не критично */ }
+  // фонові запуски (щоденні сповіщення, звірка оплат) — на місці; раз на 6 годин
+  try {
+    var cache = CacheService.getScriptCache();
+    if (!cache.get('trgok')) { ensureTriggers_(); cache.put('trgok', '1', 21600); }
+  } catch (e) { console.warn('Тригери: ' + (e && e.message)); }
   var counts = {};
   var orders = readAll_(SHEETS.ORDERS);
   orders.forEach(function (o) { counts[o.albumId] = (counts[o.albumId] || 0) + 1; });
@@ -152,7 +159,7 @@ function apiGetSettings_() {
 function apiSaveSettings_(req) {
   var input = req.settings || {};
   var allowed = {
-    publicNameMode: ['full', 'short'],
+    publicNameMode: ['short', 'hidden'],
     acceptAfterDeadline: ['yes', 'no'],
     cardPayments: ['off', 'test', 'on']
   };
@@ -558,4 +565,36 @@ function apiImportData_(req) {
     }
     return stats;
   });
+}
+
+// ---------------------------------------------------------------
+// Безпека: вийти на всіх пристроях (адміністратор)
+// ---------------------------------------------------------------
+
+/**
+ * Новий секрет входів адміністратора: усі видані раніше входи (на інших комп'ютерах і телефонах)
+ * перестають діяти. Поточний пристрій отримує новий вхід, щоб не викинуло посеред роботи.
+ */
+function apiAdminLogoutAll_() {
+  setProp_(PROPS.TOKEN_SECRET, Utilities.getUuid() + Utilities.getUuid());
+  logEvent_('info', 'auth', 'Адміністратор вийшов на всіх пристроях', 'Усі попередні входи в адмінку більше не діють.', '');
+  return makeToken_();
+}
+
+// ---------------------------------------------------------------
+// Журнал подій (збої оплати, пошти, Telegram, фонових запусків)
+// ---------------------------------------------------------------
+
+/** { limit, level } → { events: [{ id, at, level, kind, title, details, ref }] } — новіші першими. */
+function apiAdminEvents_(req) {
+  try { withLock_(flushEvents_); } catch (e) { /* таблиця зайнята — покажемо те, що є */ }
+  var limit = Math.min(Math.max(Number(req.limit) || 300, 1), 1000);
+  var level = String(req.level || '');
+  var list = readAll_(SHEETS.EVENTS).filter(function (e) { return !level || e.level === level; });
+  list.sort(function (a, b) { return a.at < b.at ? 1 : a.at > b.at ? -1 : 0; });
+  return {
+    events: list.slice(0, limit).map(function (e) {
+      return { id: e.id, at: e.at, level: e.level, kind: e.kind, title: e.title, details: e.details, ref: e.ref };
+    })
+  };
 }

@@ -3,8 +3,9 @@
  *
  *  - myOrders (батьки): замовлення, прив'язані до акаунта; старі бланки з архіву — на запит.
  *  - clientCard (адміністратор): QR-код з кабінету веде на client.html?c=<id користувача>.
- *    Фотограф сканує код під час видачі фото й бачить клієнта та всі його замовлення
- *    (а також замовлення без акаунта з тим самим телефоном). Іншим за кодом нічого не видно.
+ *    Фотограф сканує код під час видачі фото й бачить клієнта та всі його замовлення.
+ *    Замовлення без акаунта з тим самим телефоном — окремим списком «звірте ім'я»: телефон
+ *    при реєстрації не підтверджується. Іншим за кодом нічого не видно.
  */
 
 /** Посилання на сторінку замовлення з ключем власника. */
@@ -88,11 +89,14 @@ function apiClientCard_(req) {
   var u = userById_(id);
   if (!u) fail_('NOT_FOUND', 'Клієнта не знайдено. Можливо, акаунт видалено.');
   var phone = normPhone_(u.phone);
-  var theirs = function (o) {
-    if (o.userId) return o.userId === u.id;
-    return !!phone && normPhone_(o.phone) === phone;        // замовлення до реєстрації — за телефоном
-  };
-  var orders = briefsWhere_(theirs, false).concat(archiveBriefsWhere_(theirs)).sort(byNewest_);
+  var theirs = function (o) { return o.userId === u.id; };
+  // Замовлення без акаунта з тим самим телефоном — окремо: номер при реєстрації не підтверджується,
+  // тож його міг вписати хтось інший. Фотограф звіряє ім'я, перш ніж видати такі фото.
+  var byPhone = function (o) { return !o.userId && !!phone && normPhone_(o.phone) === phone; };
+  var all = briefsWhere_(function (o) { return theirs(o) || byPhone(o); }, false)
+    .concat(archiveBriefsWhere_(function (o) { return theirs(o) || byPhone(o); })).sort(byNewest_);
+  var orders = all.filter(function (o) { return !o.byPhone; });
+  var phoneOrders = all.filter(function (o) { return o.byPhone; });
   var sum = 0, paid = 0;
   orders.forEach(function (o) {
     sum += o.totalPrice;
@@ -105,6 +109,7 @@ function apiClientCard_(req) {
       createdAt: u.createdAt || '', lastLogin: u.lastLogin || '', status: u.status || ''
     },
     orders: orders,
+    phoneOrders: phoneOrders,
     totals: { count: orders.length, sum: sum, paid: paid }
   };
 }

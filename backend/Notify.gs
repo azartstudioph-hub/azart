@@ -19,7 +19,10 @@ var NOTIFY = {
   KEEP_DAYS: 180,             // старші — прибирає щоденний тригер
   MAIL_RESERVE: 20,           // стільки листів на добу лишаємо для кодів відновлення пароля
   INLINE_MAX: 10,             // до стількох отримувачів — канали одразу, більше — окремим запуском за хвилину
-  PENDING_MAX_AGE_H: 20,      // старіші невідправлені — не надсилаємо (уже неактуальні)
+  PENDING_MAX_AGE_H: 30,      // старіші невідправлені — не надсилаємо (уже неактуальні)
+  MAX_TRIES: 5,               // спроб доставки, якщо канал тимчасово не працює (вичерпано ліміт листів тощо)
+  CLAIM_MIN: 15,              // запуск доставки, що «взяв» сповіщення й обірвався, — через стільки хвилин повторюємо
+  RETRY_MIN: 120,             // невдалу доставку повторюємо приблизно через стільки хвилин
   TG_CODE_TTL_SEC: 30 * 60,
   PUSH_HOSTS: /^https:\/\/([a-z0-9-]+\.)*(fcm\.googleapis\.com|push\.services\.mozilla\.com|push\.apple\.com|notify\.windows\.com|push\.api\.chromium\.org)\//i
 };
@@ -150,7 +153,10 @@ function updateColumn_(name, column, fn) {
     if (v === undefined) out.push([values[i][col]]);
     else { out.push([ser_(types[column] || 's', v)]); changed++; }
   }
-  if (changed) sh.getRange(2, col + 1, out.length, 1).setValues(out);
+  if (changed) {
+    if (isTextType_(types[column])) sh.getRange(2, col + 1, out.length, 1).setNumberFormat('@');
+    sh.getRange(2, col + 1, out.length, 1).setValues(out);
+  }
   return changed;
 }
 
@@ -350,7 +356,7 @@ var ADMIN_ALERT = {
   PROP_EMAIL: 'ADMIN_ALERT_EMAIL',    // 'off' — без листів (лише Telegram)
   PROP_TG: 'ADMIN_TG_CHATS',          // [{ chat, name }] — підключені чати адміністратора
   PROP_TG_CODE: 'ADMIN_TG_CODE',      // 'КОД|до коли (мс)' — одноразовий код прив'язки
-  PROP_SENT: 'ADMIN_ALERT_SENT',      // { 'бланк|група|дата': день надсилання } — щоб не дублювати
+  PROP_SENT: 'ADMIN_ALERT_SENT',      // старе місце позначок «вже повідомлено» (тепер — аркуш Events)
   KEEP_DAYS: 14
 };
 
@@ -398,7 +404,7 @@ function adminSend_(n) {
         var r = tgApi_('sendMessage', p);
         if (r.ok) out.tg++;
         else if (r.status === 403) dropAdminChat_(c.chat);          // бота заблокували
-      } catch (e) { console.error('Telegram адміністратору: ' + (e && e.message)); }
+      } catch (e) { console.error('Telegram адміністратору: ' + (e && e.message)); logEvent_('warn', 'tg', 'Telegram адміністратору не надіслано', String((e && e.message) || e), ''); }
     });
   }
   var to = prop_(ADMIN_ALERT.PROP_EMAIL) !== 'off' ? adminEmails_() : [];
@@ -414,7 +420,9 @@ function adminSend_(n) {
             '<p><a href="' + escHtml_(url) + '" style="display:inline-block;padding:10px 18px;background:#2266f2;color:#fff;border-radius:10px;text-decoration:none">' + escHtml_(n.button || 'Відкрити') + '</a></p>'
         });
         out.mail = to.length;
-      } catch (e) { console.error('Лист адміністратору не надіслано: ' + (e && e.message)); }
+      } catch (e) { console.error('Лист адміністратору не надіслано: ' + (e && e.message)); logEvent_('error', 'mail', 'Лист адміністратору не надіслано', String((e && e.message) || e), ''); }
+    } else {
+      logEvent_('warn', 'mail', 'Лист адміністратору не надіслано: закінчився денний ліміт листів', n.title, '');
     }
   }
   return out;
@@ -488,12 +496,27 @@ function formatUah_(n) {
   return parts.join(',');
 }
 
+/**
+ * Що вже повідомлено адміністратору: { 'бланк|група|дата': день }. Зберігається в аркуші Events
+ * (подія kind='alert', ref — ключ), а не у властивості скрипта: та вміщує лише 9 КБ.
+ * Старі позначки з властивості (до оновлення) теж враховуються.
+ */
 function adminSentMap_(today) {
   var map = {};
   try { map = JSON.parse(prop_(ADMIN_ALERT.PROP_SENT) || '{}') || {}; } catch (e) { map = {}; }
   var cutoff = addDaysYmd_(today, -ADMIN_ALERT.KEEP_DAYS);
+  readAll_(SHEETS.EVENTS).forEach(function (ev) {
+    if (ev.kind === 'alert' && ev.ref) map[ev.ref] = String(ev.at || '').slice(0, 10) || today;
+  });
   Object.keys(map).forEach(function (k) { if (!(map[k] >= cutoff)) delete map[k]; });
   return map;
+}
+
+/** Позначка «повідомлено адміністратору» — рядок у журналі подій. */
+function markAdminSent_(key, title) {
+  withLock_(function () {
+    appendRows_(SHEETS.EVENTS, [{ id: newId_(), at: iso_(), level: 'info', kind: 'alert', title: str_('Адміністратору: ' + title, 200), details: '', ref: str_(key, 100) }]);
+  });
 }
 
 /**
@@ -517,11 +540,13 @@ function adminDeadlineAlerts_() {
       if (!soon(d)) return;
       var key = a.id + '|' + groupKey_(g.name) + '|' + d;
       if (sent[key]) return;
-      var r = adminSend_(adminGroupAlert_(a, g, d, d === today, orders, users));
-      if (r.tg || r.mail) { sent[key] = today; count++; }
+      var msg = adminGroupAlert_(a, g, d, d === today, orders, users);
+      var r = adminSend_(msg);
+      if (r.tg || r.mail) { sent[key] = today; markAdminSent_(key, msg.title); count++; }
     });
   });
-  setProp_(ADMIN_ALERT.PROP_SENT, JSON.stringify(sent));
+  // стара властивість більше не потрібна (позначки — в аркуші)
+  if (prop_(ADMIN_ALERT.PROP_SENT)) setProp_(ADMIN_ALERT.PROP_SENT, '');
   return count;
 }
 
@@ -579,74 +604,147 @@ function apiAdminAlertTest_() {
 
 /**
  * Щоденний запуск (тригер ставить setup(), ≈ 9:00 за Києвом): нагадування, доставка відкладеного,
- * Telegram (підключення / відписки), прибирання старих сповіщень.
+ * сповіщення адміністратору, Telegram (підключення / відписки), звірка оплат, прибирання старого,
+ * обслуговування бази. Кожна частина — окремо: збій однієї (наприклад, таблиця зайнята) не скасовує інші,
+ * а адміністратор бачить його в «Звітах».
  */
 function dailyNotifications() {
-  var made = deadlineReminders_();
-  deliverPending();
+  var out = [];
+  var part = function (name, fn) {
+    try {
+      var r = fn();
+      if (r !== undefined && r !== null && r !== '') out.push(name + ': ' + (typeof r === 'object' ? JSON.stringify(r) : r));
+    } catch (e) {
+      out.push(name + ': ПОМИЛКА ' + ((e && e.message) || e));
+      logEvent_('error', 'daily', 'Щоденний запуск: «' + name + '» не виконано', String((e && e.message) || e), '');
+    }
+  };
+  part('Події з черги', function () { return withLock_(flushEvents_) || ''; });
+  part('Нагадування батькам', deadlineReminders_);
+  part('Доставка', function () { return deliverPending().sent; });
   // адміністратору — окремо про кожну групу, у якої завтра останній день прийому
-  var adm = 0;
-  try { adm = adminDeadlineAlerts_(); } catch (e) { console.error('Сповіщення адміністратору: ' + (e && e.message)); }
-  try { tgProcessUpdates_(); } catch (e) { console.error('Telegram: ' + (e && e.message)); }
-  var cutoff = iso_(new Date(Date.now() - NOTIFY.KEEP_DAYS * 86400000));
-  var removed = withLock_(function () { return deleteWhere_(SHEETS.NOTIFS, function (n) { return n.createdAt && n.createdAt < cutoff; }); });
+  part('Адміністратору', adminDeadlineAlerts_);
+  part('Telegram', tgProcessUpdates_);
+  part('Звірка оплат', payReconcile);
+  part('Старі сповіщення', function () {
+    var cutoff = iso_(new Date(Date.now() - NOTIFY.KEEP_DAYS * 86400000));
+    return withLock_(function () { return deleteWhere_(SHEETS.NOTIFS, function (n) { return n.createdAt && n.createdAt < cutoff; }); });
+  });
+  part('Старі події', function () {
+    var cutoff = iso_(new Date(Date.now() - EVENTS_.KEEP_DAYS * 86400000));
+    return withLock_(function () { return deleteWhere_(SHEETS.EVENTS, function (n) { return n.at && n.at < cutoff; }); });
+  });
+  part('Звіти', function () { return typeof reportsDue_ === 'function' ? reportsDue_() : ''; });
   // стиснути аркуші, перевірити заповненість таблиці, за потреби — лист адміністратору (Archive.gs)
-  var db = '';
-  try { db = dbMaintenance_(); } catch (e) { console.error('Обслуговування бази: ' + (e && e.message)); }
-  return 'Нагадувань: ' + made + (adm ? ', адміністратору: ' + adm : '') + ', видалено старих: ' + removed + (db ? '. ' + db : '');
+  part('Обслуговування бази', dbMaintenance_);
+  part('Фонові запуски', function () { return ensureTriggers_().join('; '); });
+  var text = out.join('. ');
+  console.log(text);
+  return text;
 }
 
 // ---------------------------------------------------------------
 // Доставка по каналах
 // ---------------------------------------------------------------
 
-/** Відкладена доставка — окремим запуском приблизно за хвилину (щоб адмінка не чекала). */
-function scheduleDelivery_() {
+/** Відкладена доставка — окремим запуском приблизно за хвилину (щоб адмінка не чекала) або пізніше (повтор). */
+function scheduleDelivery_(afterMin) {
   try {
     var exists = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'deliverPending'; });
-    if (!exists) ScriptApp.newTrigger('deliverPending').timeBased().after(60 * 1000).create();
+    if (!exists) ScriptApp.newTrigger('deliverPending').timeBased().after((afterMin || 1) * 60 * 1000).create();
   } catch (e) {
-    // немає дозволу на тригери — надсилаємо одразу
+    // немає дозволу на тригери — надсилаємо одразу (але не повтор, щоб не зациклитись)
     console.error('Тригер доставки: ' + (e && e.message));
-    deliverPending();
+    if (!afterMin) deliverPending();
   }
 }
 
-/** Надсилає всі ще не надіслані сповіщення (Telegram, push, email). */
+/**
+ * Стан доставки сповіщення (колонка sent):
+ *   ''  — ще не надсилали; 'y' — доставлено; 'old' — застаріло;
+ *   'r:<спроб>:<канали>:<мітка часу>' — частину каналів не доставлено, повторити (канали: t — Telegram, p — push, m — лист);
+ *   'w:<мітка часу>:<спроб>:<канали>' — саме зараз надсилається (якщо запуск обірвався — повторимо згодом).
+ */
+function deliveryState_(v) {
+  var s = String(v || '');
+  if (s === 'y' || s === 'old') return { final: true };
+  var m = /^r:(\d+):([tpm]*)(?::(\d+))?$/.exec(s);
+  if (m) return { tries: Number(m[1]), done: m[2], last: Number(m[3] || 0) };
+  m = /^w:(\d+):(\d+):([tpm]*)$/.exec(s);
+  if (m) return { claimed: Number(m[1]), tries: Number(m[2]), done: m[3] };
+  return { tries: 0, done: '' };
+}
+
+/**
+ * Надсилає всі ще не надіслані сповіщення (Telegram, push, email).
+ * Позначка «доставлено» ставиться лише після успіху: якщо закінчилась денна квота листів чи запуск обірвався,
+ * решта піде наступного разу (до NOTIFY.MAX_TRIES спроб, поки сповіщення ще актуальне).
+ */
 function deliverPending() {
   // разовий тригер прибираємо, щоб не накопичувались
   try {
     ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'deliverPending') ScriptApp.deleteTrigger(t); });
   } catch (e) { /* немає дозволу — не страшно */ }
-  var minAt = iso_(new Date(Date.now() - NOTIFY.PENDING_MAX_AGE_H * 3600000));
+  var now = Date.now();
+  var minAt = iso_(new Date(now - NOTIFY.PENDING_MAX_AGE_H * 3600000));
+  var expired = 0, waiting = 0;
   var pending = withLock_(function () {
     var list = [];
     updateColumn_(SHEETS.NOTIFS, 'sent', function (n) {
-      if (n.sent) return undefined;
-      if (n.createdAt < minAt) return 'old';
-      list.push(n);
-      return 'y';
+      var st = deliveryState_(n.sent);
+      if (st.final) return undefined;
+      if (st.claimed && now - st.claimed < NOTIFY.CLAIM_MIN * 60000) return undefined;   // надсилається іншим запуском
+      if (n.createdAt < minAt || st.tries >= NOTIFY.MAX_TRIES) { if (st.tries) expired++; return 'old'; }
+      // невдала спроба була нещодавно — повторимо пізніше, не витрачаючи спроби
+      if (st.last && now - st.last < NOTIFY.RETRY_MIN * 60000 * 0.9) { waiting++; return undefined; }
+      list.push({ n: n, tries: st.tries, done: st.done });
+      return 'w:' + now + ':' + st.tries + ':' + st.done;
     });
     return list;
   });
-  if (!pending.length) return { sent: 0 };
+  if (expired) logEvent_('error', 'notify', 'Не доставлено сповіщень: ' + expired, 'Після кількох спроб частину сповіщень так і не вдалося надіслати (Telegram, push чи листом). На сайті вони є.', '');
+  if (!pending.length) { if (waiting) scheduleDelivery_(NOTIFY.RETRY_MIN); return { sent: 0 }; }
   var users = {};
   allUsers_().forEach(function (u) { users[u.id] = u; });
   var subs = {};
   readAll_(SHEETS.PUSH).forEach(function (s) { (subs[s.userId] = subs[s.userId] || []).push(s); });
 
   var tg = [], push = [], mail = [];
-  pending.forEach(function (n) {
-    var u = users[n.userId];
+  pending.forEach(function (p) {
+    var u = users[p.n.userId];
+    p.need = '';
     if (!u || u.status === 'blocked') return;
-    if (u.tgChatId) tg.push({ u: u, n: n });
-    if (subs[u.id]) subs[u.id].forEach(function (s) { push.push({ u: u, n: n, s: s }); });
-    if (u.email && u.emailNotify !== 'off') mail.push({ u: u, n: n, other: !!(u.tgChatId || subs[u.id]) });
+    if (u.tgChatId) { p.need += 't'; if (p.done.indexOf('t') < 0) tg.push({ u: u, n: p.n, p: p }); }
+    if (subs[u.id]) { p.need += 'p'; if (p.done.indexOf('p') < 0) subs[u.id].forEach(function (s) { push.push({ u: u, n: p.n, s: s, p: p }); }); }
+    if (u.email && u.emailNotify !== 'off') { p.need += 'm'; if (p.done.indexOf('m') < 0) mail.push({ u: u, n: p.n, p: p, other: !!(u.tgChatId || subs[u.id]) }); }
   });
-  var r = { sent: pending.length, tg: 0, push: 0, mail: 0 };
-  try { r.tg = tgSendMany_(tg); } catch (e) { console.error('Telegram: ' + (e && e.message)); }
-  try { r.push = pushSendMany_(push); } catch (e) { console.error('Push: ' + (e && e.message)); }
-  try { r.mail = mailSendMany_(mail); } catch (e) { console.error('Email: ' + (e && e.message)); }
+  var r = { sent: pending.length, tg: 0, push: 0, mail: 0, retry: 0 };
+  try { r.tg = tgSendMany_(tg); } catch (e) { logEvent_('error', 'tg', 'Telegram: сповіщення не надіслано', String((e && e.message) || e), ''); }
+  try { r.push = pushSendMany_(push); } catch (e) { logEvent_('warn', 'push', 'Push: сповіщення не надіслано', String((e && e.message) || e), ''); }
+  try { r.mail = mailSendMany_(mail); } catch (e) { logEvent_('error', 'mail', 'Листи: сповіщення не надіслано', String((e && e.message) || e), ''); }
+
+  // канал доставлено, якщо вдалося (або отримувач більше недоступний: заблокував бота, підписка недійсна)
+  var res = {};
+  pending.forEach(function (p) { res[p.n.id] = p; p.ok = {}; });
+  tg.forEach(function (x) { if (x.ok !== false) x.p.ok.t = true; });
+  var pushOk = {};
+  push.forEach(function (x) { if (pushOk[x.p.n.id] !== false) pushOk[x.p.n.id] = x.ok !== false; });
+  Object.keys(pushOk).forEach(function (id) { if (pushOk[id]) res[id].ok.p = true; });
+  mail.forEach(function (x) { if (x.ok === true) x.p.ok.m = true; });
+  withLock_(function () {
+    updateColumn_(SHEETS.NOTIFS, 'sent', function (n) {
+      var p = res[n.id];
+      if (!p) return undefined;
+      var done = '';
+      'tpm'.split('').forEach(function (c) {
+        if (p.need.indexOf(c) < 0 || p.done.indexOf(c) >= 0 || p.ok[c]) done += c;
+      });
+      if (done.length === 3) return 'y';
+      r.retry++;
+      return 'r:' + (p.tries + 1) + ':' + done + ':' + Date.now();
+    });
+  });
+  if (r.retry || waiting) scheduleDelivery_(NOTIFY.RETRY_MIN);
   return r;
 }
 
@@ -664,7 +762,11 @@ function mailSendMany_(list) {
   for (var i = 0; i < list.length; i++) {
     var left = 0;
     try { left = MailApp.getRemainingDailyQuota(); } catch (e) { left = 0; }
-    if (left <= NOTIFY.MAIL_RESERVE) break;
+    if (left <= NOTIFY.MAIL_RESERVE) {
+      logEvent_('error', 'mail', 'Закінчився денний ліміт листів: не надіслано ' + (list.length - i),
+        'Листи підуть пізніше автоматично. Частину ліміту залишено для кодів відновлення пароля.', '');
+      break;
+    }
     var n = list[i].n;
     var url = absLink_(linkWithId_(n.link, n.id));
     var settings = absLink_('settings.html#notify');
@@ -680,9 +782,11 @@ function mailSendMany_(list) {
           '<p style="color:#888;font-size:12px">Вимкнути листи: <a href="' + escHtml_(settings) + '">Налаштування → Сповіщення</a></p>'
       });
       sent++;
+      list[i].ok = true;
     } catch (e) {
       console.error('Лист не надіслано: ' + (e && e.message));
-      break;   // найчастіше — вичерпано ліміт
+      logEvent_('error', 'mail', 'Лист не надіслано', String((e && e.message) || e), '');
+      break;   // найчастіше — вичерпано ліміт; решту надішлемо пізніше
     }
   }
   return sent;
@@ -883,12 +987,18 @@ function tgSendMany_(list) {
       if (/^https:\/\//.test(url)) p.reply_markup = { inline_keyboard: [[{ text: 'Відкрити на сайті', url: url }]] };
       return { url: 'https://api.telegram.org/bot' + token + '/sendMessage', method: 'post', contentType: 'application/json', payload: JSON.stringify(p), muteHttpExceptions: true };
     });
-    var res = UrlFetchApp.fetchAll(reqs);
+    var res;
+    try { res = UrlFetchApp.fetchAll(reqs); }
+    catch (e) { part.forEach(function (x) { x.ok = false; }); logEvent_('warn', 'tg', 'Telegram недоступний', String((e && e.message) || e), ''); continue; }
     res.forEach(function (r, k) {
       var code = r.getResponseCode();
       if (code === 200) ok++;
       else if (code === 403) blocked[part[k].u.id] = true;      // бота заблокували
+      else if (code === 429 || code >= 500) part[k].ok = false; // тимчасово — повторимо
     });
+  }
+  if (list.some(function (x) { return x.ok === false; })) {
+    logEvent_('warn', 'tg', 'Telegram: частину повідомлень не надіслано з першої спроби', 'Буде повтор автоматично.', '');
   }
   var ids = Object.keys(blocked);
   if (ids.length) {
@@ -950,11 +1060,14 @@ function pushSendMany_(list) {
   });
   var ok = 0, gone = {};
   for (var i = 0; i < reqs.length; i += 50) {
-    var res = UrlFetchApp.fetchAll(reqs.slice(i, i + 50));
+    var res;
+    try { res = UrlFetchApp.fetchAll(reqs.slice(i, i + 50)); }
+    catch (e) { list.slice(i, i + 50).forEach(function (x) { x.ok = false; }); continue; }
     res.forEach(function (r, k) {
       var code = r.getResponseCode();
       if (code >= 200 && code < 300) ok++;
       else if (code === 404 || code === 410 || code === 403) gone[list[i + k].s.endpoint] = true;   // підписка більше не діє
+      else if (code === 429 || code >= 500) list[i + k].ok = false;
     });
   }
   if (Object.keys(gone).length) withLock_(function () { deleteWhere_(SHEETS.PUSH, function (x) { return gone[x.endpoint] === true; }); });

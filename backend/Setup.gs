@@ -68,8 +68,9 @@ function setup() {
   var folder = groupPhotosFolder_();
   log.push('Папка для фото груп: ' + folder.getUrl());
 
-  // 7. Щоденні сповіщення (нагадування про кінець прийому замовлень)
+  // 7. Щоденні сповіщення (нагадування про кінець прийому замовлень) і звірка оплат карткою
   log.push(installDailyTrigger_());
+  log.push(installPayTrigger_());
 
   log.push('Готово. Тепер: Deploy → New deployment → Web app → Execute as: Me, Who has access: Anyone.');
   log.forEach(function (l) { console.log(l); });
@@ -103,6 +104,16 @@ function selfTest() {
     if (!on) throw new Error('тригер не встановлено — запустіть setup');
     return 'увімкнено';
   });
+  check('Звірка оплат карткою', function () {
+    var on = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'payReconcile'; });
+    if (!on) throw new Error('тригер не встановлено — запустіть setup (або відкрийте адмінку)');
+    return 'кожні 30 хвилин';
+  });
+  check('Адреса для повідомлень LiqPay', function () {
+    var u = liqpayServerUrl_();
+    if (!u) throw new Error('не визначено: відкрийте адмінку на сайті або задайте LIQPAY_SERVER_URL');
+    return u;
+  });
   check('Push від браузера', function () { vapidKeys_(); return 'ключі є'; });
   check('Telegram-бот', function () {
     if (!prop_(PROPS.TELEGRAM_BOT_TOKEN)) return 'не підключено (необов\'язково, див. docs/SETUP.md)';
@@ -120,6 +131,25 @@ function installDailyTrigger_() {
   });
   ScriptApp.newTrigger('dailyNotifications').timeBased().everyDays(1).atHour(9).inTimezone(AZART.TZ).create();
   return 'Щоденні сповіщення: увімкнено (≈ 9:00)';
+}
+
+/** Звірка оплат карткою кожні 30 хвилин (payReconcile, Pay.gs); старий тригер прибирає. */
+function installPayTrigger_() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'payReconcile') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('payReconcile').timeBased().everyMinutes(30).create();
+  return 'Звірка оплат карткою: увімкнено (кожні 30 хвилин)';
+}
+
+/** Ставить відсутні фонові запуски (викликається з адмінки й щоденного запуску). Повертає, що додано. */
+function ensureTriggers_() {
+  var have = {};
+  ScriptApp.getProjectTriggers().forEach(function (t) { have[t.getHandlerFunction()] = true; });
+  var made = [];
+  if (!have.dailyNotifications) made.push(installDailyTrigger_());
+  if (!have.payReconcile) made.push(installPayTrigger_());
+  return made;
 }
 
 /** Видалити «осиротілі» позиції (без замовлення) — обслуговування. */

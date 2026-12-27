@@ -26,18 +26,29 @@ const money = (n) => `${formatMoney(n)} ${t('common.currency')}`;
 const app = $('#app');
 const back = h('a', { class: 'back-link', href: 'orders.html' }, icon('arrowLeft', 18), h('span', null, t('order.backList')));
 const box = h('div', { class: 'ord-box' });
+const titleEl = h('h1', { class: 'ord-title' }, t('order.titleAny'));
+const subEl = h('p', { class: 'ord-sub' });
 app.append(h('div', { class: 'container ord-wrap' },
   back,
-  h('header', { class: 'ord-head' },
-    h('h1', { class: 'ord-title' }, t('order.title')),
-    h('p', { class: 'ord-sub' }, t('order.sub'))),
+  h('header', { class: 'ord-head' }, titleEl, subEl),
   box));
+
+/** Телефон як «050 123 45 67» (якщо це український номер), інакше як є. */
+function phoneText(p) {
+  const d = String(p || '').replace(/\D/g, '');
+  const n = d.length === 12 && d.startsWith('380') ? '0' + d.slice(3) : d.length === 10 && d.startsWith('0') ? d : '';
+  return n ? `${n.slice(0, 3)} ${n.slice(3, 6)} ${n.slice(6, 8)} ${n.slice(8, 10)}` : (p || '');
+}
+
+/** Короткий номер замовлення для розмови з фотографом: перші 6 символів ідентифікатора. */
+const shortNo = (id) => String(id || '').replace(/-/g, '').slice(0, 6).toUpperCase();
 
 /** Ключ для зіставлення «номер фото в замовленні» ↔ «файл у папці»: без розширення, без урахування регістру. */
 const photoKey = (name) => String(name || '').trim().replace(/\.[a-z0-9]{2,5}$/i, '').toLowerCase();
 
 function table(order) {
-  const showPrice = !order.isFullSession;
+  // ціни бачать лише власник і адміністратор; повна фотосесія — одна ціна на все
+  const showPrice = !order.isFullSession && !!order.canSeeAll;
   const thumbs = [];
   const head = h('tr', null,
     h('th', null, t('order.colPhoto')),
@@ -124,7 +135,7 @@ function searchBar(order) {
     if (await copyText(str)) toast(t('order.copied'), 'success', 1800);
     else toast(t('order.copyFail'), 'error', 5000);
   };
-  const make = h('button', { class: 'btn btn-primary ord-search-btn', type: 'button' }, t('order.makeSearch'));
+  const make = h('button', { class: 'btn btn-primary ord-search-btn', type: 'button' }, icon('copy', 16), h('span', null, t('order.makeSearch')));
   make.addEventListener('click', () => {
     out.hidden = false;
     if (!numbers.length) { out.textContent = t('order.noNumbers'); out.disabled = true; return; }
@@ -156,32 +167,38 @@ function editBlock(order, album, ownerKey) {
 
 function sideCard(order, admin, canSeeAll, album, ownerKey) {
   const comment = String(order.comment || '').replace(/<\/?p>/gi, '').trim();
-  const commentText = comment || (order.commentHidden ? t('order.commentHidden') : '-');
+  const fact = (label, value) => (value ? h('div', { class: 'ord-fact' }, h('div', { class: 'ord-label' }, label), h('div', { class: 'ord-val' }, value)) : null);
+  const phone = canSeeAll && order.phone ? h('a', { href: 'tel:' + String(order.phone).replace(/[^\d+]/g, '') }, phoneText(order.phone)) : null;
   return h('aside', { class: 'ord-card' },
     h('div', { class: 'ord-label' }, t('order.customer')),
-    h('div', { class: 'ord-name' }, order.clientName || '-'),
+    h('div', { class: 'ord-name' }, order.clientName || t('order.nameHidden')),
     h('hr', { class: 'ord-hr' }),
     h('div', { class: 'ord-facts' },
-      order.groupName ? h('div', { class: 'ord-fact' }, h('div', { class: 'ord-label' }, t('order.group')), h('div', { class: 'ord-val' }, order.groupName)) : null,
-      h('div', { class: 'ord-fact' }, h('div', { class: 'ord-label' }, t('order.phone')), h('div', { class: 'ord-val' }, order.phone || '-')),
-      h('div', { class: 'ord-fact' }, h('div', { class: 'ord-label' }, t('order.photos')), h('div', { class: 'ord-val' }, String(order.totalPhotos))),
-      order.editedAt ? h('div', { class: 'ord-fact' }, h('div', { class: 'ord-label' }, t('order.edited')), h('div', { class: 'ord-val' }, fmtDateShort(order.editedAt))) : null),
+      fact(t('order.event'), album && album.title),
+      fact(t('order.kindergarten'), album && album.kindergarten),
+      fact(t('order.group'), order.groupName),
+      fact(t('order.date'), order.createdAt ? fmtDateShort(order.createdAt) : ''),
+      canSeeAll ? fact(t('order.number'), '№ ' + shortNo(order.id)) : null,
+      phone ? fact(t('order.phone'), phone) : null,
+      fact(t('order.photos'), String(order.totalPhotos)),
+      order.editedAt && canSeeAll ? fact(t('order.edited'), fmtDateShort(order.editedAt)) : null),
     orderQr(order, album),
-    h('div', { class: 'ord-total' },
+    canSeeAll ? h('div', { class: 'ord-total' },
       h('span', null, t('order.total')),
-      h('b', null, money(order.totalPrice))),
-    payBlock(order, ownerKey),
+      h('b', null, money(order.totalPrice))) : null,
+    canSeeAll ? payBlock(order, ownerKey) : null,
     editBlock(order, album, ownerKey),
     order.photosLink ? h('a', { class: 'btn btn-primary ord-photos', href: order.photosLink }, icon('image', 18), h('span', null, t('order.photosLink'))) : null,
     order.isFullSession ? h('div', { class: 'ord-session' }, icon('camera', 18), h('span', null, t('order.fullSession'))) : null,
-    h('div', { class: 'ord-label ord-label-comment' }, t('order.comment')),
-    h('div', { class: 'ord-comment' + (comment ? '' : ' is-empty') }, commentText),
+    comment ? h('div', { class: 'ord-label ord-label-comment' }, t('order.comment')) : null,
+    comment ? h('div', { class: 'ord-comment' }, comment) : null,
     !canSeeAll ? h('p', { class: 'ord-privacy' }, icon('lock', 15), h('span', null, t('order.privacy'))) : null);
 }
 
 /** Оновлює стан оплати замовлення з відповіді сервера (choosePayment / checkPayment). */
 function applyPay(order, r) {
   ['paid', 'paidAmount', 'due', 'dueMethod', 'payments'].forEach((k) => { if (r[k] !== undefined) order[k] = r[k]; });
+  if (r.method !== undefined) order.payMethod = r.method;
 }
 
 /**
@@ -197,6 +214,8 @@ function payBlock(order, ownerKey) {
     const parts = [];
     if (order.paid) parts.push(h('div', { class: 'paid-badge paid-badge-lg' }, icon('checkBold', 18), h('span', null, t('pay.paid'))));
     else if (paidAmount > 0) parts.push(h('div', { class: 'ord-pay-line' }, h('span', null, t('pay.paidPart')), h('b', null, money(paidAmount))));
+    // обрана оплата готівкою — видно і батькам, і фотографу
+    else if (order.payMethod === 'cash') parts.push(h('div', { class: 'ord-cash' }, icon('cash', 18), h('span', null, t('order.cashMark'))));
     if (due > 0) {
       const cash = order.dueMethod === 'cash';
       parts.push(h('div', { class: 'ord-due is-extra' + (cash ? ' is-cash' : '') }, icon(cash ? 'cash' : 'info', 20),
@@ -262,7 +281,12 @@ async function load() {
 loadInto(box, load, ({ order, album }) => {
   const admin = !!order.admin;
   if (!admin) logout();
-  document.title = `${order.clientName || t('order.title')} — AZART`;
+  // заголовок: власнику — «Ваше замовлення», фотографу — з іменем, стороннім — просто «Замовлення»
+  const owner = !admin && order.canSeeAll;
+  titleEl.textContent = admin ? t('order.titleAdmin', { name: order.clientName || '—' }) : owner ? t('order.title') : t('order.titleAny');
+  subEl.textContent = [album && album.title, album && album.kindergarten, order.groupName].filter(Boolean).join(' · ') ||
+    (owner ? t('order.sub') : '');
+  document.title = `${admin || owner ? order.clientName || t('order.title') : t('order.titleAny')} — AZART`;
 
   // «назад» — до списку замовлень тієї ж групи (бланк з архіву — до адмінки)
   if (order.archived) {
