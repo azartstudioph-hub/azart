@@ -1,5 +1,6 @@
 // Сторінка садочка: список бланків (свят). intent=create → створення замовлення, intent=view → перегляд.
 import { mountLayout } from '../layout.js';
+import { kindergartenLabel } from '../domain.js';
 import { t } from '../i18n.js';
 import { h, icon, params, buildUrl, $ } from '../util.js';
 import { api, errorText } from '../api.js';
@@ -30,7 +31,7 @@ if (q.get('album')) {
 const me = getUser();
 const sad = q.get('sad') || (me && me.kindergarten) || CONFIG.KINDERGARTENS[0];
 const intent = q.get('intent') === 'view' ? 'view' : 'create';
-document.title = `${sad} — AZART`;
+document.title = `${kindergartenLabel(sad)} — AZART`;
 
 function albumCard(album) {
   // батькам із профілем — дата їхньої групи; іншим — загальна дата й окремі дати груп
@@ -57,7 +58,7 @@ function albumCard(album) {
   // QR-код бланка: роздрукувати для садочка чи переслати батькам
   const qr = qrTile({
     url: new URL(buildUrl('blanks.html', { album: album.id }), location.href).href,
-    title: album.title, subtitle: [album.kindergarten, deadlineText].filter(Boolean).join(' · '),
+    title: album.title, subtitle: [kindergartenLabel(album.kindergarten), deadlineText].filter(Boolean).join(' · '),
     hint: t('qr.albumHint'), file: `QR ${album.title}`, label: t('qr.albumLabel', { title: album.title }), className: 'bcard-qr'
   });
   return h('article', { class: 'bcard' },
@@ -77,7 +78,7 @@ if (!q.get('album')) app.append(
   h('div', { class: 'container blanks-top' },
     h('a', { class: 'back-link', href: 'orders.html' }, icon('arrowLeft', 18), h('span', null, t('blanks.back'))),
     h('header', { class: 'page-head blanks-head' },
-      h('h1', { class: 'page-title' }, sad), h('p', { class: 'page-sub' }, t('blanks.pick')))),
+      h('h1', { class: 'page-title' }, kindergartenLabel(sad)), h('p', { class: 'page-sub' }, t('blanks.pick')))),
   h('div', { class: 'container blanks-wrap' }, box));
 
 if (!q.get('album')) loadInto(box, () => api('listAlbums', { kindergarten: sad }), ({ albums }) => {

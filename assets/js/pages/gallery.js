@@ -11,6 +11,8 @@ import { draftKey, editDraftKey, loadDraft, saveDraft, clearSelection } from '..
 import { openViewer } from '../viewer.js';
 import { toast } from '../modal.js';
 import { loadingState, errorState } from '../ui.js';
+import { shareSelection, pickedFromUrl } from '../share.js';
+import { openCompare } from '../compare.js';
 
 initTheme();
 
@@ -111,6 +113,12 @@ function start(album, drivePhotos) {
   const toggleBtn = h('button', { class: 'gbtn gbtn-tog', id: 'toggle', type: 'button', 'aria-expanded': 'true', 'aria-label': t('gallery.collapse'), title: t('gallery.collapse'), 'data-tip': t('gallery.expand') }, icon('chevronRight', 20));
   const mToggle = h('button', { class: 'gbtn gbtn-ghost gbtn-mtog', id: 'mtoggle', type: 'button', 'aria-expanded': 'false', 'aria-label': t('gallery.panelOpen'), title: t('gallery.panelOpen') }, icon('chevronDown', 20));
 
+  // свято й група — видно, в якій галереї обираєте
+  const titleBox = h('div', { class: 'gtitle' }, h('b', null, album.title), groupName ? h('span', null, groupName) : null);
+  const onlySelInput = h('input', { type: 'checkbox', id: 'onlySel' });
+  const onlySel = h('label', { class: 'gonly', for: 'onlySel' }, onlySelInput, h('span', null, t('gallery.onlySelected')));
+  const compareBtn = h('button', { class: 'gbtn gbtn-ghost gbtn-wide', type: 'button', disabled: true }, icon('grid', 18), h('span', { class: 'lb' }, t('gallery.compare')));
+  const shareBtn = h('button', { class: 'gbtn gbtn-ghost gbtn-wide', type: 'button', disabled: true }, icon('send', 18), h('span', { class: 'lb' }, t('share.button')));
   const countNum = h('b', { id: 'n' }, '0');
   const countBox = h('div', { class: 'gcount', id: 'count', 'data-tip': t('gallery.selectedCount') },
     h('small', { class: 'lb' }, h('span', { class: 'full' }, t('gallery.selectedCount')), h('span', { class: 'short' }, t('gallery.selectedShort'))), countNum);
@@ -119,7 +127,7 @@ function start(album, drivePhotos) {
   const selList = h('div', { class: 'gsel-list' });
   const selBlock = h('div', { class: 'gsel' }, h('div', { class: 'gsel-title' }, h('span', null, t('gallery.selectedTitle')), selCount), selList);
 
-  const search = h('input', { class: 'input gsearch', type: 'search', placeholder: t('gallery.search'), 'aria-label': t('gallery.search'), autocomplete: 'off', inputmode: 'search' });
+  const search = h('input', { class: 'input gsearch', type: 'search', placeholder: t('gallery.searchMany'), 'aria-label': t('gallery.search'), autocomplete: 'off', inputmode: 'search' });
 
   const slider = h('input', { type: 'range', id: 'sz', 'aria-label': t('gallery.size') });
   const sizeBlock = h('div', { class: 'gsize' }, h('label', { for: 'sz' }, t('gallery.size')),
@@ -141,11 +149,19 @@ function start(album, drivePhotos) {
 
   const side = h('aside', { class: 'gal-side', id: 'side', 'aria-label': t('gallery.panelLabel') },
     h('div', { class: 'gtop' }, backBtn, toggleBtn, mToggle),
-    countBox, selBlock, search, sizeBlock, zoomMini, mobilePos,
+    titleBox, countBox, selBlock, onlySel, search, sizeBlock, zoomMini,
+    h('div', { class: 'gextra' }, compareBtn, editId ? null : shareBtn), mobilePos,
     h('div', { class: 'gactions' }, resetBtn, confirmBtn));
 
   root.replaceChildren(h('div', { class: 'gal' }, scrollArea, side), warning);
   applyI18n(root);
+
+  /** «IMG_5301.JPG» → «5301»; без чисел — назва без розширення. */
+  const shortName = (name) => {
+    const base = String(name || '').replace(/\.[a-z0-9]{2,5}$/i, '');
+    const nums = base.match(/\d+/g);
+    return nums ? nums[nums.length - 1] : base;
+  };
 
   // ---- картка фото ---------------------------------------------------------------
   const isSel = (id) => selIds.includes(id);
@@ -178,8 +194,9 @@ function start(album, drivePhotos) {
     img.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); openPhoto(photo); } });
     img.src = thumbUrl(photo, ts);
 
-    const btnSize = clamp(Math.min(width, height) * 0.16, 22, 36);
-    const offset = Math.max(6, btnSize * 0.3);
+    // кружок вибору — не менше 36 px (зручно влучити пальцем), а зона дотику ще більша (див. CSS)
+    const btnSize = clamp(Math.min(width, height) * 0.2, 36, 46);
+    const offset = Math.max(6, btnSize * 0.22);
     const btn = h('button', {
       class: 'gsel-btn' + (on ? ' is-on' : ''), type: 'button', dataset: { photoId: photo.id },
       'aria-pressed': on ? 'true' : 'false', 'aria-label': t('gallery.selectPhoto', { name: photo.name || '' }),
@@ -187,8 +204,9 @@ function start(album, drivePhotos) {
     }, icon('checkBold', 16));
     btn.addEventListener('click', (e) => { e.stopPropagation(); toggleSelection(photo.id); });
 
+    // підпис — номер фото (його шукають і пишуть у коментарі), а не довга назва файлу, обрізана з кінця
     return h('div', { class: 'gtile' + (on ? ' is-sel' : ''), dataset: { i: idx }, style: { width: width + 'px', height: height + 'px' } },
-      img, h('div', { class: 'gtile-name' }, photo.name), btn);
+      img, h('div', { class: 'gtile-name', title: photo.name }, shortName(photo.name)), btn);
   }
 
   // ---- вибір ---------------------------------------------------------------------
@@ -213,13 +231,19 @@ function start(album, drivePhotos) {
     confirmBtn.classList.toggle('is-disabled', n === 0);
     confirmBtn.setAttribute('aria-disabled', n === 0 ? 'true' : 'false');
     selCount.textContent = String(n);
+    compareBtn.disabled = n < 2 && filtered.length < 2;
+    shareBtn.disabled = n === 0;
   }
 
   function updateSelectedList() {
     if (!selIds.length) { selList.replaceChildren(h('div', { class: 'gsel-empty' }, t('gallery.selectedEmpty'))); return; }
-    selList.replaceChildren(...selIds.map((id, i) => h('div', { class: 'gsel-item' },
-      h('div', { class: 'gsel-num' }, String(i + 1)),
-      h('div', { class: 'gsel-name', title: selNames[i] || id }, selNames[i] || id))));
+    selList.replaceChildren(...selIds.map((id, i) => {
+      const rm = h('button', { class: 'gsel-rm', type: 'button', title: t('gallery.unselect'), 'aria-label': t('gallery.unselect') + ' ' + (selNames[i] || '') }, icon('close', 14));
+      rm.addEventListener('click', () => toggleSelection(id));
+      const name = h('button', { class: 'gsel-name', type: 'button', title: selNames[i] || id }, shortName(selNames[i] || id));
+      name.addEventListener('click', () => { const p = all.find((x) => x.id === id); if (p) openPhoto(p); });
+      return h('div', { class: 'gsel-item' }, h('div', { class: 'gsel-num' }, String(i + 1)), name, rm);
+    }));
   }
 
   function updateSelectionUI() {
@@ -232,6 +256,7 @@ function start(album, drivePhotos) {
     });
     updateCounter();
     updateSelectedList();
+    if (onlySelInput.checked) applyFilter();
   }
 
   // ---- кількість фото в ряду ----------------------------------------------------------
@@ -339,27 +364,76 @@ function start(album, drivePhotos) {
   }, { root: scrollArea, threshold: 0.1 }).observe(sentinel);
 
   // ---- пошук -------------------------------------------------------------------
-  search.addEventListener('input', debounce(() => {
+  /**
+   * Пошук: кілька номерів одразу — «5301 5320, 5400-5410» (через пробіл, кому, діапазон через дефіс).
+   * Одне слово без цифр — як раніше, частина назви.
+   */
+  function matcher(text) {
+    const tokens = text.split(/[\s,;]+/).filter(Boolean);
+    if (!tokens.length) return null;
+    const tests = tokens.map((tok) => {
+      const r = /^(\d+)\s*[-–]\s*(\d+)$/.exec(tok);
+      if (r) {
+        const a = Number(r[1]), b = Number(r[2]);
+        const lo = Math.min(a, b), hi = Math.max(a, b);
+        return (p) => { const n = Number(shortName(p.name)); return Number.isFinite(n) && n >= lo && n <= hi; };
+      }
+      if (/^\d+$/.test(tok)) return (p) => shortName(p.name) === tok || p.name.toLowerCase().includes(tok);
+      return (p) => p.name.toLowerCase().includes(tok);
+    });
+    return (p) => tests.some((f) => f(p));
+  }
+  function applyFilter() {
     const text = search.value.trim().toLowerCase();
-    filtered = text ? all.filter((p) => p.name.toLowerCase().includes(text)) : all;
+    const m = matcher(text);
+    filtered = all.filter((p) => (!m || m(p)) && (!onlySelInput.checked || isSel(p.id)));
     shown = Math.min(PHOTOS_PER_BATCH, filtered.length);
-    noResults.hidden = !(text && !filtered.length);
+    noResults.hidden = !((text || onlySelInput.checked) && !filtered.length);
     scrollArea.scrollTop = 0;
     renderJustified(true);
-  }, 200));
+  }
+  search.addEventListener('input', debounce(applyFilter, 200));
+  onlySelInput.addEventListener('change', applyFilter);
+
+  // ---- порівняти два фото поруч ---------------------------------------------------------
+  compareBtn.addEventListener('click', () => {
+    const pool = selIds.length >= 2 ? all.filter((p) => isSel(p.id)) : filtered;
+    openCompare({ photos: pool, isSel, onToggle: (id) => toggleSelection(id) });
+  });
+  shareBtn.addEventListener('click', () => { persistNow(); shareSelection({ albumId: album.id, group: groupFolderId, groupName, title: album.title, names: selNames.slice() }); });
 
   // ---- кнопки та повзунок ----------------------------------------------------------
   resetBtn.addEventListener('click', () => {
+    const before = { ids: selIds.slice(), names: selNames.slice(), thumbs: selThumbs.slice() };
     selIds = []; selNames = []; selThumbs = [];
     clearSelection(key);
     updateSelectionUI();
-    toast(t('gallery.resetDone'));
+    // «Скинути» одним дотиком — тож одразу можна повернути
+    toast(t('gallery.resetDone'), 'info', 6000, {
+      action: {
+        label: t('form.undo'),
+        onClick: () => { selIds = before.ids; selNames = before.names; selThumbs = before.thumbs; updateSelectionUI(); persistNow(); }
+      }
+    });
   });
+  // Повернення у форму: якщо прийшли з неї — крок назад в історії (форма перечитає вибір),
+  // а не новий запис: так «Назад» не ганяє по колу «галерея ↔ форма».
+  const cameFromForm = () => {
+    try { const r = new URL(document.referrer); return r.origin === location.origin && /\/form\.html$/.test(r.pathname) && history.length > 1; }
+    catch (e) { return false; }
+  };
+  const goBackToForm = (e, scroll) => {
+    persistNow();
+    if (scroll) { try { sessionStorage.setItem('azart_scroll_photo', '1'); } catch (x) { /* ignore */ } }
+    if (cameFromForm()) { e.preventDefault(); history.back(); return; }
+    e.preventDefault();
+    location.replace(returnHref(scroll ? { scrollTo: 'photo' } : {}));
+  };
   confirmBtn.addEventListener('click', (e) => {
     if (!selIds.length) { e.preventDefault(); return; }
-    persistNow();
+    goBackToForm(e, true);
   });
-  backBtn.addEventListener('click', persistNow);
+  backBtn.addEventListener('click', (e) => goBackToForm(e, false));
 
   slider.addEventListener('input', () => { setPerRow(cfg().sum - Number(slider.value)); renderPreservingPosition(); });
   zin.addEventListener('click', () => { setPerRow(getPerRow() - 1); renderPreservingPosition(); });
@@ -414,6 +488,23 @@ function start(album, drivePhotos) {
   }
   posBtn.addEventListener('click', () => setBottom(!document.body.classList.contains('panel-bottom')));
   setBottom(store.get(MOBILE_PANEL_KEY) === 'bottom');
+
+  // ---- посилання «Поділитися вибором»: додаємо ці фото до свого вибору ------------------------
+  const picked = pickedFromUrl(q);
+  if (picked.length) {
+    const key2 = (n) => String(n || '').trim().replace(/\.[a-z0-9]{2,5}$/i, '').toLowerCase();
+    const want = new Set(picked.map(key2));
+    let added = 0;
+    all.forEach((p) => {
+      if (!want.has(key2(p.name)) || isSel(p.id)) return;
+      selIds.push(p.id); selNames.push(p.name); selThumbs.push(p.thumbnailLink || ''); added++;
+    });
+    persistNow();
+    // посилання в адресі більше не потрібне (щоб оновлення сторінки не додавало вдруге)
+    const clean = new URLSearchParams(location.search); clean.delete('pick');
+    history.replaceState(history.state, '', location.pathname + '?' + clean.toString());
+    setTimeout(() => toast(added ? t('share.added', { n: added }) : t('share.addedNone'), added ? 'success' : 'info', 6000), 300);
+  }
 
   // ---- запуск ------------------------------------------------------------------------------
   renderJustified(true);

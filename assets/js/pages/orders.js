@@ -7,7 +7,7 @@ import { t } from '../i18n.js';
 import { h, icon, buildUrl, $ } from '../util.js';
 import { CONFIG } from '../config.js';
 import { api, errorText, isAdminLoggedIn } from '../api.js';
-import { getUser, onSessionChange } from '../session.js';
+import { getUser, onSessionChange, userKids } from '../session.js';
 import { kindergartenLabel } from '../domain.js';
 import { groupLabel } from '../account-ui.js';
 import { albumTarget } from '../order-nav.js';
@@ -58,6 +58,15 @@ function promo({ iconName, title, text, perks, actions }) {
 function renderGuest() {
   page.className = 'container container-sm ord-page';
   const next = encodeURIComponent('orders.html');
+  // замовити можна й без акаунта (як гості за QR-кодом): одразу вибір садочка
+  const guestGo = h('section', { class: 'ord-guest', 'aria-labelledby': 'ord-guest-title' },
+    h('h2', { class: 'ord-guest-title', id: 'ord-guest-title' }, t('orders.guestNoAccount')),
+    h('p', { class: 'ord-guest-text' }, t('orders.guestNoAccountText')),
+    h('ul', { class: 'ocard-list' },
+      CONFIG.KINDERGARTENS.map((kg) => h('li', null,
+        h('a', { class: 'ocard-row', href: buildUrl('blanks.html', { sad: kg, intent: 'create' }) },
+          h('span', null, kindergartenLabel(kg)), icon('arrowRight', 18))))),
+    h('a', { class: 'ord-guest-view', href: buildUrl('blanks.html', { sad: CONFIG.KINDERGARTENS[0], intent: 'view' }) }, icon('eye', 16), h('span', null, t('orders.guestView'))));
   page.replaceChildren(
     h('header', { class: 'page-head orders-head' }, h('h1', { class: 'page-title' }, t('nav.orders'))),
     promo({
@@ -66,7 +75,8 @@ function renderGuest() {
       actions: [
         h('a', { class: 'btn btn-primary btn-lg', href: 'login.html?next=' + next + '#register' }, t('orders.register')),
         h('a', { class: 'btn btn-outline btn-lg', href: 'login.html?next=' + next }, t('orders.login'))]
-    }));
+    }),
+    guestGo);
 }
 
 function renderIncomplete() {
@@ -105,15 +115,29 @@ function blankRow(album) {
 
 function renderMember(u) {
   page.className = 'container container-sm ord-page';
-  const kg = u.kindergarten;
+  // діти в кількох садочках — перемикач; обраний садочок пам'ятаємо у вкладці
+  const kids = userKids(u);
+  const kgs = [...new Set(kids.map((k) => k.kindergarten))];
+  let kg = u.kindergarten;
+  try { const saved = sessionStorage.getItem('azart_kg'); if (saved && kgs.includes(saved)) kg = saved; } catch (e) { /* ignore */ }
+  const groupsHere = kids.filter((k) => k.kindergarten === kg).map((k) => groupLabel(k.groupName)).join(', ');
   const box = h('div', { class: 'ord-open-box' });
+  const switcher = kgs.length > 1 ? h('div', { class: 'ord-kids', role: 'tablist', 'aria-label': t('orders.kidsSwitch') },
+    kgs.map((k) => {
+      const b = h('button', { type: 'button', class: 'ord-kid' + (k === kg ? ' is-active' : ''), role: 'tab', 'aria-selected': k === kg ? 'true' : 'false' },
+        h('b', null, kindergartenLabel(k)),
+        h('span', null, kids.filter((x) => x.kindergarten === k).map((x) => groupLabel(x.groupName)).join(', ')));
+      b.addEventListener('click', () => { try { sessionStorage.setItem('azart_kg', k); } catch (e) { /* ignore */ } shown = null; render(); });
+      return b;
+    })) : null;
   page.replaceChildren(
     h('header', { class: 'page-head orders-head ord-head' },
       h('h1', { class: 'page-title' }, t('nav.orders')),
       h('div', { class: 'ord-who' },
         icon('user', 16),
-        h('span', null, [kindergartenLabel(kg), groupLabel(u.groupName)].filter(Boolean).join(' · ')),
+        h('span', null, [kindergartenLabel(kg), groupsHere].filter(Boolean).join(' · ')),
         h('a', { href: 'cabinet.html' }, t('orders.change')))),
+    switcher,
     h('div', { class: 'ord-tiles' },
       tile({ href: buildUrl('blanks.html', { sad: kg, intent: 'create' }), iconName: 'plus', title: t('orders.create'), text: t('orders.createHint'), primary: true }),
       tile({ href: buildUrl('blanks.html', { sad: kg, intent: 'view' }), iconName: 'eye', title: t('orders.view'), text: t('orders.viewHint') })),
@@ -132,7 +156,7 @@ let shown = null;
 function render() {
   const u = getUser();
   // перемальовуємо лише коли змінилося те, що видно (подовження входу сторінку не чіпає)
-  const sig = [isAdminLoggedIn(), u && u.id, u && u.kindergarten, u && u.groupName, u && u.name].join('|');
+  const sig = [isAdminLoggedIn(), u && u.id, u && u.kindergarten, u && u.groupName, u && u.name, u && JSON.stringify(u.children || [])].join('|');
   if (sig === shown) return;
   shown = sig;
   if (isAdminLoggedIn()) renderAdmin();

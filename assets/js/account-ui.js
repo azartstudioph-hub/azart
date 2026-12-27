@@ -60,13 +60,14 @@ export function passwordField({ label, autocomplete = 'current-password', genera
       input.value = p;
       input.dispatchEvent(new Event('input', { bubbles: true }));
       setVisible(true);
+      f.setError('');                       // стара помилка «не коротшим за 8 символів» більше не стосується
       const copied = await copyText(p);
       genInfo.replaceChildren(icon('check', 16), h('span', null, t(copied ? 'acc.genCopied' : 'acc.genSave')));
       genInfo.hidden = false;
     });
     row.append(gen);
   }
-  input.addEventListener('input', () => { if (!input.value) genInfo.hidden = true; });
+  input.addEventListener('input', () => { if (!input.value) genInfo.hidden = true; if (input.value.length >= 8) f.setError(''); });
   const f = field(label || t('acc.password'), row, { hint: generate ? t('acc.passHint') : null });
   f.append(genInfo);
   f.input = input;
@@ -118,7 +119,7 @@ function kindergartenSelect(value) {
  * Поля профілю. user — початкові значення. Повертає { el, read() → {profile} | null (з помилками на полях) }.
  * emailLocked — пошта акаунта Google (змінити не можна).
  */
-export function profileFields(user = {}, { emailLocked = false } = {}) {
+export function profileFields(user = {}, { emailLocked = false, children = false } = {}) {
   const name = h('input', { class: 'input', type: 'text', name: 'name', autocomplete: 'name', maxlength: '120', placeholder: t('acc.namePh'), value: user.name || '' });
   const phone = h('input', { class: 'input', type: 'tel', name: 'tel', inputmode: 'tel', autocomplete: 'tel', maxlength: '30', placeholder: '063 123 45 67', value: phoneLabel(user.phone) });
   const email = h('input', { class: 'input', type: 'email', name: 'email', autocomplete: 'email', maxlength: '120', placeholder: 'name@gmail.com', value: user.email || '', disabled: emailLocked });
@@ -136,7 +137,37 @@ export function profileFields(user = {}, { emailLocked = false } = {}) {
     group: field(t('acc.group'), group)
   };
   f.kg.querySelector('label').setAttribute('for', kg.select.id = 'acc-kg' + (++seq));
-  const el = h('div', { class: 'acc-fields' }, f.name, f.phone, f.email, h('div', { class: 'acc-two' }, f.kg, f.group));
+  // ще діти в інших групах чи садочках: кожна дитина отримує нагадування й дату прийому своєї групи
+  const kidRows = [];
+  let kidsBox = null;
+  const kidsErr = h('div', { class: 'field-error', hidden: true, role: 'alert' });
+  if (children) {
+    const list = h('div', { class: 'acc-kids-list' });
+    const add = h('button', { class: 'btn btn-ghost btn-sm acc-kid-add', type: 'button' }, icon('plus', 16), h('span', null, t('acc.kidAdd')));
+    const addRow = (c = {}) => {
+      const k = kindergartenSelect(c.kindergarten || '');
+      const g = groupSelect(c.groupName || '');
+      const sync = (keep) => g.fill(k.value(), keep);
+      sync(c.groupName || '');
+      k.select.addEventListener('change', () => { sync(); kidsErr.hidden = true; });
+      k.querySelector('.acc-kg-other').addEventListener('input', () => sync());
+      g.addEventListener('change', () => { kidsErr.hidden = true; g.classList.remove('is-invalid'); });
+      k.select.setAttribute('aria-label', t('acc.kindergarten'));
+      g.setAttribute('aria-label', t('acc.group'));
+      const rm = h('button', { class: 'acc-kid-rm', type: 'button', 'aria-label': t('acc.kidRemove'), title: t('acc.kidRemove') }, icon('close', 16));
+      const item = { row: h('div', { class: 'acc-kid' }, h('div', { class: 'acc-two' }, k, g), rm), k, g };
+      rm.addEventListener('click', () => { kidRows.splice(kidRows.indexOf(item), 1); item.row.remove(); add.hidden = kidRows.length >= 5; });
+      kidRows.push(item);
+      list.append(item.row);
+      add.hidden = kidRows.length >= 5;
+    };
+    (user.children || []).forEach(addRow);
+    add.addEventListener('click', () => addRow());
+    kidsBox = h('div', { class: 'field acc-kids' },
+      h('span', { class: 'label' }, t('acc.kids')),
+      h('div', { class: 'acc-hint' }, t('acc.kidsHint')), list, add, kidsErr);
+  }
+  const el = h('div', { class: 'acc-fields' }, f.name, f.phone, f.email, h('div', { class: 'acc-two' }, f.kg, f.group), kidsBox);
   [name, phone, email, group, kg.select].forEach((i) => i.addEventListener('input', () => {
     Object.values(f).forEach((x) => { if (x.contains(i)) x.setError(''); });
   }));
@@ -155,6 +186,19 @@ export function profileFields(user = {}, { emailLocked = false } = {}) {
     if (p.email && !emailOk(p.email)) bad(f.email, 'acc.errEmail');
     if (!p.kindergarten) bad(f.kg, 'acc.errKg');
     if (!p.groupName) bad(f.group, 'acc.errGroup');
+    if (children) {
+      p.children = [];
+      kidRows.forEach((r) => {
+        const kg2 = r.k.value(), g2 = r.g.value;
+        if (!kg2 && !g2) return;
+        if (!kg2 || !g2) {
+          (kg2 ? r.g : r.k.select).classList.add('is-invalid');
+          kidsErr.textContent = t('acc.errKid'); kidsErr.hidden = false; ok = false;
+          return;
+        }
+        p.children.push({ kindergarten: kg2, groupName: g2 });
+      });
+    }
     if (emailLocked) delete p.email;
     if (!ok) { const first = el.querySelector('.is-invalid'); if (first) first.focus(); return null; }
     return p;
@@ -163,6 +207,7 @@ export function profileFields(user = {}, { emailLocked = false } = {}) {
   function serverError(code, message) {
     const map = { PHONE_TAKEN: f.phone, BAD_PHONE: f.phone, EMAIL_TAKEN: f.email, BAD_EMAIL: f.email, BAD_NAME: f.name, BAD_KINDERGARTEN: f.kg, BAD_GROUP: f.group };
     if (map[code]) { map[code].setError(message); return true; }
+    if (code === 'BAD_CHILD' && kidsBox) { kidsErr.textContent = message; kidsErr.hidden = false; return true; }
     return false;
   }
   return { el, read, serverError, phoneInput: phone };

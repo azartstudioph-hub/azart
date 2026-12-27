@@ -21,7 +21,7 @@ function orderEditLink_(o) {
 }
 
 /** Коротко про замовлення для списків: бланк, група, сума, оплата (з доплатою чи поверненням), електронні фото. */
-function orderBrief_(o, albums, photos, archived) {
+function orderBrief_(o, albums, photos, archived, cardOn) {
   var a = albums[o.albumId] || {};
   var st = payState_(o);
   var open = !archived && !!albums[o.albumId] && isOpenFor_(a, o.groupName);    // у групи може бути своя дата
@@ -33,6 +33,8 @@ function orderBrief_(o, albums, photos, archived) {
     isFullSession: !!o.isFullSession, status: o.status || '',
     paid: st.paid, paidAmount: st.paidAmount, due: st.due, dueMethod: st.dueMethod, payMethod: o.payMethod || '',
     photosLink: photos[o.id] || '', archived: !!archived, byPhone: !o.userId,
+    // оплатити карткою прямо зі списку (кабінет): ще не оплачено або є доплата
+    canPay: !!cardOn && !archived && toPay_(o) > 0, key: o.secret || '',
     // поки бланк відкритий, замовлення можна змінити прямо зі списку
     editLink: open ? orderEditLink_(o) : ''
   };
@@ -60,7 +62,8 @@ function albumsById_() {
 function briefsWhere_(pred, archived) {
   var albums = albumsById_();
   var photos = photoLinks_();
-  return readAll_(SHEETS.ORDERS).filter(pred).map(function (o) { return orderBrief_(o, albums, photos, archived); });
+  var cardOn = !archived && cardMode_() !== 'off';
+  return readAll_(SHEETS.ORDERS).filter(pred).map(function (o) { return orderBrief_(o, albums, photos, archived, cardOn); });
 }
 
 /** Те саме в усіх файлах архіву. */

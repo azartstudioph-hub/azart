@@ -3,7 +3,7 @@
 import { t, getLang } from './i18n.js';
 import { fmtDateLong } from './util.js';
 import { groupKey, groupNo, compareGroups } from './domain.js';
-import { getUser } from './session.js';
+import { getUser, userKids } from './session.js';
 import { isAdminLoggedIn } from './api.js';
 
 /** Сьогодні за Києвом (YYYY-MM-DD) — якщо сервер не передав своє «сьогодні». */
@@ -34,12 +34,15 @@ export function groupOpen(album, groupName) {
 
 export const dateText = (d) => fmtDateLong(d, getLang());
 
-/** Номер групи з профілю батьків, якщо садочок той самий (адміністратор бачить усі дати). */
+/**
+ * Номер групи дитини з профілю, якщо в цьому садочку одна дитина (адміністратор бачить усі дати;
+ * двоє дітей у різних групах садочка — теж усі дати).
+ */
 function profileGroupNo(album) {
   if (isAdminLoggedIn()) return 0;
-  const u = getUser();
-  if (!u || u.kindergarten !== album.kindergarten) return 0;
-  return /^\d{1,2}$/.test(String(u.groupName || '')) ? Number(u.groupName) : 0;
+  const kids = userKids(getUser()).filter((k) => k.kindergarten === album.kindergarten);
+  if (kids.length !== 1) return 0;
+  return /^\d{1,2}$/.test(String(kids[0].groupName || '')) ? Number(kids[0].groupName) : 0;
 }
 
 /** «5, 6, 7» → «5–7»; «1, 2, 3, 5» → «1–3, 5». */

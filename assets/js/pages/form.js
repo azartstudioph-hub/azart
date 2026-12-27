@@ -10,6 +10,7 @@ import { toast, openModal, confirmDialog } from '../modal.js';
 import { FORMAT_DIGITAL, TYPE_PORTRAIT, groupKey, cleanGroupName, isPortraitAlbum, normSize, photoNumber } from '../domain.js';
 import { calcOrder, formatMoney } from '../pricing.js';
 import { draftKey, editDraftKey, loadDraft, saveDraft, clearDraft, clearSelection, removeFromSelection } from '../draft.js';
+import { shareSelection } from '../share.js';
 import { createRowsEditor } from '../rows.js';
 import { openViewer } from '../viewer.js';
 import { payByCard, chooseCash } from '../payment.js';
@@ -27,9 +28,10 @@ const editKeyParam = q.get('key') || '';
 const orderHref = (key) => buildUrl('order.html', { id: editId, key });
 const money = (n) => `${formatMoney(n)} ${t('common.currency')}`;
 
+// «Назад» — до вибору групи цього свята (або до списку свят), а не на головну
 const { titleEl } = mountBareLayout({
-  backHref: editId ? orderHref(editKeyParam) : 'index.html',
-  backKey: editId ? 'form.backOrder' : 'form.home', title: ''
+  backHref: editId ? orderHref(editKeyParam) : groupFolderId ? buildUrl('groups.html', { album: albumId, intent: 'create' }) : 'orders.html',
+  backKey: editId ? 'form.backOrder' : groupFolderId ? 'form.backGroups' : 'form.backEvents', title: ''
 });
 const app = $('#app');
 
@@ -132,6 +134,11 @@ function start(album, prices, edit = null) {
 
   document.title = `${edit ? t('form.editTitle') + ' — ' : ''}${album.title} — AZART`;
   titleEl.textContent = album.title;
+  // свято й група — одразу видно, для якої групи оформлюється замовлення (і змінити, якщо не та)
+  const whereBar = h('div', { class: 'fwhere' },
+    h('span', { class: 'fwhere-item' }, icon('calendar', 16), h('span', null, t('form.whereEvent')), h('b', null, album.title)),
+    groupName ? h('span', { class: 'fwhere-item' }, icon('user', 16), h('span', null, t('form.whereGroup')), h('b', null, groupName)) : null,
+    !edit && groupFolderId ? h('a', { class: 'fwhere-change', href: buildUrl('groups.html', { album: album.id, intent: 'create' }) }, t('form.whereChange')) : null);
 
   let items = [];
   let fullSession = false;
@@ -142,6 +149,21 @@ function start(album, prices, edit = null) {
   let done = false;          // замовлення вже оформлено/змінено: чернетку більше не зберігаємо
   // позначка «нещодавно оформлено» для цієї групи — щоб після «Назад» не оформити те саме вдруге
   const doneKey = edit ? null : String(key).replace(/^photoSelection_/, 'orderDone_');
+
+  /**
+   * «Вся фотосесія»: ціна фіксована, а електронні версії всіх фото вже у вартості — тож розмір і формат
+   * не треба заповнювати в кожному рядку: порожні рядки отримують «Електронні» (10 фото для друку — у коментарі).
+   */
+  function fillSession() {
+    if (!fullSession || !sessionAvailable) return;
+    const fmt = album.formats.includes(FORMAT_DIGITAL) ? FORMAT_DIGITAL : album.formats[0];
+    items.forEach((it) => {
+      if (!it.photoNumber || it.photoFormat) return;
+      it.photoFormat = fmt;
+      if (fmt === FORMAT_DIGITAL) { it.photoSize = ''; it.count = 1; }
+      else if (!it.photoSize) it.photoSize = album.sizes[0] || '';
+    });
+  }
 
   // ---- рядки: допоміжні --------------------------------------------------
   const newRow = (extra = {}) => ({
@@ -200,14 +222,38 @@ function start(album, prices, edit = null) {
   ] : null;
   const discountText = h('div');
   const discountBox = h('div', { class: 'note fdiscount', role: 'status', hidden: true }, icon('gift', 20), discountText);
+  // поділитися вибором з родиною: тато чи бабуся відкриють галерею з уже обраними фото й додадуть свої
+  const shareBtn = edit ? null : h('button', { class: 'btn btn-ghost btn-block fshare', type: 'button', hidden: true }, icon('send', 18), h('span', null, t('share.button')));
+  if (shareBtn) shareBtn.addEventListener('click', () => shareSelection({
+    albumId: album.id, group: groupFolderId, groupName, title: album.title,
+    names: [...new Set(items.map((i) => i.photoNumber).filter(Boolean))]
+  }));
+  const nextText = h('span');
+  const nextBox = h('div', { class: 'fnext', role: 'status', hidden: true }, icon('gift', 18), nextText);
+
+  /** Найближчий бонус, якого ще немає: подарунок (електронні) або більший відсоток знижки. */
+  function nextBonus(base, res) {
+    const opts = [];
+    const gt = Number(prices.discountThreshold) || 0;
+    if (album.discountEnabled && gt > 0 && !res.gift && base < gt) opts.push({ at: gt, text: (n) => t('form.nextGift', { n }) });
+    [['discountPriceThreshold', 'discountPercent'], ['discountPriceThreshold2', 'discountPercent2'], ['discountPriceThreshold3', 'discountPercent3']].forEach(([a, p]) => {
+      const at = Number(prices[a]) || 0, pc = Number(prices[p]) || 0;
+      if (at > 0 && pc > res.percent && base < at) opts.push({ at, text: (n) => t('form.nextPercent', { n, p: pc }) });
+    });
+    if (!opts.length) return null;
+    opts.sort((x, y) => x.at - y.at);
+    const left = Math.round((opts[0].at - base) * 100) / 100;
+    // підказуємо, лише коли до бонусу справді близько (до третини порогу)
+    return left > 0 && left <= opts[0].at / 3 ? opts[0].text(formatMoney(left)) : null;
+  }
   const submitLabel = h('span', null, t(edit ? 'form.saveEdit' : 'form.submit'));
   const submitBtn = h('button', { class: 'btn btn-primary btn-lg btn-block fsubmit', type: 'button', disabled: closed }, submitLabel);
 
   const rows = createRowsEditor({
     onField, onRemove: removeRow, onCopy: copyRow, onOpenPhoto: openPhoto,
-    onDeleteAll: deleteAll,
+    onDeleteAll: deleteAll, onPick: () => goGallery(),
     onHowTo: () => openHowTo(portrait),
-    onFullSession: (v) => { fullSession = !!v; changed(); }
+    onFullSession: (v) => { fullSession = !!v; fillSession(); changed(); }
   });
 
   const steps = ['form.step1', 'form.step2', 'form.step3', 'form.step4'];
@@ -241,12 +287,15 @@ function start(album, prices, edit = null) {
       h('div', { class: 'fsum-total' }, h('span', null, t(edit ? 'form.sumNew' : 'form.sumTotal')), sumTotal),
       editRows),
     discountBox,
+    nextBox,
+    shareBtn,
     closed ? h('div', { class: 'note note-warn' }, icon('info', 20), h('div', null, t('form.closed'))) : null,
     submitBtn);
 
   const photoSection = h('section', { class: 'fmain', id: 'Photo' }, h('div', { class: 'fcard frows' }, rows.el), side);
 
   app.replaceChildren(h('div', { class: 'container form-wrap' },
+    whereBar,
     closedNote,
     edit ? editBanner() : recentNote(),
     h('section', { class: 'ftop' }, stepsCard, h('div', { class: 'fright' }, dataCard, toGalleryBtn)),
@@ -312,6 +361,7 @@ function start(album, prices, edit = null) {
       });
     }
     items = list.length ? list : [newRow()];
+    fillSession();
   }
 
   // ---- розрахунок і малювання --------------------------------------------------
@@ -340,9 +390,13 @@ function start(album, prices, edit = null) {
           sizeError: showErr && !digital && !it.photoSize,
           formatError: showErr && !it.photoFormat,
           typeError: showErr && !portrait && !it.photoType,
-          photoError: showErr && !it.photoNumber
+          photoError: showErr && !it.photoNumber,
+          // ціна «0 грн» біля незаповненого рядка читається як «безкоштовно» — показуємо «—»
+          priceReady: isValid(it)
         };
       }),
+      // фото ще не обрано — замість порожньої картки підказка з кнопкою «Обрати фото»
+      emptyState: !closed && items.every((i) => !i.photoNumber) && items.every(isEmpty),
       types: album.types, sizes: album.sizes, formats: album.formats,
       showTypeDropdown: !portrait,
       hidePrices: res.fullSession,
@@ -374,9 +428,14 @@ function start(album, prices, edit = null) {
     }
     discountBox.hidden = !msgs.length;
     discountText.replaceChildren(...msgs.map((m) => h('div', null, m)));
+    // наступна знижка близько: «Ще 90 грн — і електронні фото в подарунок»
+    const next = res.fullSession || !filled.length ? null : nextBonus(res.baseTotal, res);
+    nextBox.hidden = !next;
+    if (next) nextText.textContent = next;
 
     rows.setData(rowsPayload(res));
     highlight = [];
+    if (shareBtn) shareBtn.hidden = closed || !items.some((i) => i.photoNumber);
   }
 
   // Чернетку зберігаємо одразу після кожної зміни (без затримки): перезавантаження чи раптове
@@ -437,8 +496,11 @@ function start(album, prices, edit = null) {
   }
 
   function removeRow(rowId) {
-    const it = items.find((i) => i.id === rowId);
-    if (!it) return;
+    const idx = items.findIndex((i) => i.id === rowId);
+    if (idx < 0) return;
+    const it = items[idx];
+    const saved = { ...it };
+    const draftBefore = loadDraft(key);
     const name = it.photoNumber;
     if (items.length === 1) {
       Object.assign(it, { photoNumber: '', photoId: '', photoThumbnail: '', photoType: defaultType, photoSize: '', photoFormat: '', count: 1, price: 0 });
@@ -448,6 +510,30 @@ function start(album, prices, edit = null) {
     // Фото, якого більше немає в жодному рядку, знімаємо з вибору в галереї.
     if (name && !items.some((i) => i.photoNumber === name)) removeFromSelection(key, name);
     changed();
+    // випадковий дотик не страшний: «Видалено · Повернути»
+    if (!isEmpty(saved)) {
+      toast(t('form.rowRemoved', { name: saved.photoNumber || t('form.rowN', { n: idx + 1 }) }), 'info', 6000, {
+        action: {
+          label: t('form.undo'),
+          onClick: () => {
+            if (items.length === 1 && isEmpty(items[0])) items = [];
+            items.splice(Math.min(idx, items.length), 0, saved);
+            // повертаємо фото й у вибір галереї
+            if (saved.photoNumber && draftBefore && Array.isArray(draftBefore.names) && draftBefore.names.includes(saved.photoNumber)) {
+              const d = loadDraft(key) || {};
+              const names = Array.isArray(d.names) ? d.names.slice() : [];
+              const photos = Array.isArray(d.photos) ? d.photos.slice() : [];
+              const thumbs = Array.isArray(d.thumbnails) ? d.thumbnails.slice() : [];
+              if (!names.includes(saved.photoNumber)) {
+                names.push(saved.photoNumber); photos.push(saved.photoId || ''); thumbs.push(saved.photoThumbnail || '');
+                saveDraft(key, { names, photos, thumbnails: thumbs, selectedAt: Date.now() });
+              }
+            }
+            changed();
+          }
+        }
+      });
+    }
   }
 
   function copyRow(rowId) {
@@ -706,7 +792,10 @@ function start(album, prices, edit = null) {
     if (!phoneInput.value.trim() && me.phone) phoneInput.value = phoneLabel(me.phone);
   }
   refresh();
-  if (q.get('scrollTo') === 'photo') setTimeout(() => scrollToEl(photoSection), 120);
+  // повернулись із галереї кнопкою «Підтвердити» — одразу до списку фото
+  let scrollPhoto = q.get('scrollTo') === 'photo';
+  try { if (sessionStorage.getItem('azart_scroll_photo')) { scrollPhoto = true; sessionStorage.removeItem('azart_scroll_photo'); } } catch (e) { /* ignore */ }
+  if (scrollPhoto) setTimeout(() => scrollToEl(photoSection), 120);
 
   // Минулого разу відправку почали, але відповіді не дочекались (перезавантаження, закрили браузер,
   // зник зв'язок) — питаємо сервер, чи замовлення вже створене, щоб не оформити його вдруге.

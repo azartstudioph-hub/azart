@@ -40,3 +40,22 @@ export function onSessionChange(fn) { listeners.add(fn); return () => listeners.
 
 // інші вкладки браузера: вхід/вихід синхронізується
 window.addEventListener('storage', (e) => { if (e.key === KEY) listeners.forEach((fn) => fn(getSession())); });
+
+/**
+ * Усі діти батьків: [{ kindergarten, groupName }] — перша з профілю й решта (children).
+ * Нагадування, дата прийому й «своя група» рахуються для кожної дитини окремо.
+ */
+export function userKids(u = getUser()) {
+  if (!u) return [];
+  const out = [];
+  const seen = new Set();
+  const add = (kg, g) => {
+    kg = String(kg || '').trim(); g = String(g || '').trim();
+    if (!kg || seen.has(kg.toLowerCase() + '|' + g)) return;
+    seen.add(kg.toLowerCase() + '|' + g);
+    out.push({ kindergarten: kg, groupName: g });
+  };
+  add(u.kindergarten, u.groupName);
+  (Array.isArray(u.children) ? u.children : []).forEach((c) => c && add(c.kindergarten, c.groupName));
+  return out;
+}

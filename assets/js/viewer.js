@@ -174,6 +174,9 @@ export function openViewer({ photos, index = 0, selected = [], selectable = fals
   function destroy() {
     if (closed) return;
     closed = true;
+    window.removeEventListener('popstate', onPop);
+    // закрили кнопкою чи жестом — прибираємо свій запис з історії, щоб «Назад» не робив зайвого кроку
+    if (pushed && history.state && history.state.azartViewer === stamp) { try { history.back(); } catch (e) { /* ignore */ } }
     document.removeEventListener('keydown', onKey, true);
     ro.disconnect();
     root.remove();
@@ -342,6 +345,18 @@ export function openViewer({ photos, index = 0, selected = [], selectable = fals
     }
   }
   document.addEventListener('keydown', onKey, true);
+
+  // Системна кнопка «Назад» (Android) закриває фото, а не виводить зі сторінки:
+  // при відкритті додаємо запис в історію, «Назад» знімає його й закриває переглядач.
+  const stamp = Date.now() + Math.random();
+  let pushed = false;
+  function onPop() {
+    pushed = false;
+    const tryClose = () => { if (closed) return; if (busy) { setTimeout(tryClose, 120); return; } closeViewer(0); };
+    tryClose();
+  }
+  try { history.pushState({ ...(history.state || {}), azartViewer: stamp }, ''); pushed = true; } catch (e) { pushed = false; }
+  window.addEventListener('popstate', onPop);
 
   const ro = new ResizeObserver(() => {
     measure();

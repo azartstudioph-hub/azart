@@ -33,7 +33,8 @@ function render(biz) {
     const v = values[x.v];
     if (v) return h('span', { class: 'legal-val' }, v);
     if (!missing.includes(x.v)) missing.push(x.v);
-    return h('span', { class: 'legal-missing' }, t('legal.missing'));
+    // помаранчеве «[не вказано]» — лише адміністратору (щоб заповнив); клієнти бачать спокійне «—»
+    return isAdminLoggedIn() ? h('span', { class: 'legal-missing' }, t('legal.missing')) : h('span', { class: 'legal-empty' }, '—');
   };
   const para = (p) => h('p', null, (Array.isArray(p) ? p : [p]).map(part));
   const row = (label, value, href) => h('div', { class: 'legal-row' },

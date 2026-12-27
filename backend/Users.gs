@@ -171,11 +171,31 @@ function userComplete_(u) {
   return !!(u.name && u.phone && u.kindergarten && u.groupName);
 }
 
+/**
+ * Усі діти користувача: [{ kindergarten, groupName }] — перша дитина з профілю й решта (children).
+ * Нагадування, нові бланки й дати груп рахуються для кожної дитини окремо.
+ */
+function userKids_(u) {
+  var out = [], seen = {};
+  var add = function (kg, g) {
+    kg = String(kg || '').trim(); g = String(g || '').trim();
+    if (!kg) return;
+    var k = kg.toLowerCase() + '|' + g;
+    if (seen[k]) return;
+    seen[k] = true;
+    out.push({ kindergarten: kg, groupName: g });
+  };
+  add(u.kindergarten, u.groupName);
+  (Array.isArray(u.children) ? u.children : []).forEach(function (c) { if (c) add(c.kindergarten, c.groupName); });
+  return out;
+}
+
 /** Те, що бачить сам користувач (без відбитка пароля й службових полів). */
 function userPublic_(u) {
   return {
     id: u.id, name: u.name || '', phone: u.phone || '', email: u.email || '',
     kindergarten: u.kindergarten || '', groupName: u.groupName || '',
+    children: userKids_(u).slice(1),
     google: !!u.googleId, hasPassword: !!u.passHash, complete: userComplete_(u),
     hideOrders: u.hideOrders === true,
     createdAt: u.createdAt || ''
@@ -212,6 +232,19 @@ function cleanProfile_(input, partial) {
     var max = groupCount_(has('kindergarten') ? out.kindergarten : '');
     if (Number(g) < 1 || Number(g) > max) fail_('BAD_GROUP', 'Оберіть номер групи зі списку');
     out.groupName = String(Number(g));
+  }
+  if (has('children')) {
+    // ще діти (до 5): садочок і номер групи зі списку
+    out.children = [];
+    (Array.isArray(input.children) ? input.children : []).slice(0, 5).forEach(function (c) {
+      if (!c) return;
+      var kg = str_(c.kindergarten, 60).trim();
+      var gr = str_(c.groupName, 3).trim();
+      if (!kg && !gr) return;
+      if (!kg) fail_('BAD_CHILD', 'Оберіть садочок для кожної дитини');
+      if (!/^\d{1,2}$/.test(gr) || Number(gr) < 1 || Number(gr) > groupCount_(kg)) fail_('BAD_CHILD', 'Оберіть групу для кожної дитини');
+      out.children.push({ kindergarten: kg, groupName: String(Number(gr)) });
+    });
   }
   return out;
 }

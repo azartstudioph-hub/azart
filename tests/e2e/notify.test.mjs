@@ -65,7 +65,7 @@ test('гість не бачить дзвіночка; батьки — лічи
   await page.click('.hdr-bell');
   await page.waitForSelector('.inbox-overlay.is-open .inbox-item');
   assert.equal(await page.locator('.inbox-item.is-unread').count(), 2);
-  assert.match(await page.locator('.inbox-item').first().textContent(), /Новий бланк: Скринька-2/);
+  assert.match(await page.locator('.inbox-item').first().textContent(), /Нове свято: Скринька-2/);
   await page.click('.inbox-readall');
   await page.waitForFunction(() => !document.querySelector('.inbox-item.is-unread'));
   assert.equal(await page.locator('.bell-badge').isHidden(), true);
@@ -193,7 +193,7 @@ test('push: увімкнути на пристрої (service worker + підп�
     shown = await page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => ({ title: n.title, url: n.data && n.data.url })));
   }
   assert.equal(shown.length, 1);
-  assert.equal(shown[0].title, 'Новий бланк: Push-e2e');
+  assert.equal(shown[0].title, 'Нове свято: Push-e2e');
   assert.match(shown[0].url, /^orders\.html\?ntf=[\w-]+$/);
   await row.locator('button:has-text("Вимкнути")').click();
   await row.locator('text=Вимкнено на цьому пристрої').waitFor();

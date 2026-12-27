@@ -95,7 +95,7 @@ test('перегляд замовлення: власник з ключем ба
   assert.equal(await factVal(page, 'Телефон').textContent(), '050 123 45 67');
   assert.equal(await factVal(page, 'Група').textContent(), 'Група 2');
   assert.match(await factVal(page, 'Номер').textContent(), /^№ [0-9A-F]{6}$/);
-  assert.match(await factVal(page, 'Садочок').textContent(), /Сад 7/);
+  assert.match(await factVal(page, 'Садочок').textContent(), /Садочок 7/);
   assert.equal(await page.locator('.ord-comment').textContent(), 'мій коментар');
   assert.equal(await page.locator('.ord-privacy').count(), 0);
   // неправильний ключ → як без ключа

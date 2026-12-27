@@ -64,7 +64,7 @@ test('реєстрація з кнопкою «Згенерувати» → ка
   await page.goto(`${app.url}/cabinet.html`);
   await page.waitForSelector('.acc-box');
   assert.match(await page.locator('h1').textContent(), /Вітаємо, Олена!/);
-  assert.match(await page.locator('.acc-box').first().textContent(), /063 555 44 33/);
+  assert.match(await page.locator('.acc-cab-grid .acc-box').first().textContent(), /063 555 44 33/);
 
   // вихід
   await page.click('button:has-text("Вийти"):not(.acc-danger)');

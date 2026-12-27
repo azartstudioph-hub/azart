@@ -65,7 +65,7 @@ test('новий бланк: «Скринька» лише батькам цьо
   const box = inbox(a);
   assert.equal(box.unread, 1);
   assert.equal(box.items[0].type, 'blank');
-  assert.equal(box.items[0].title, 'Новий бланк: Різдво');
+  assert.equal(box.items[0].title, 'Нове свято: Різдво');
   assert.match(box.items[0].body, /Відкрито прийом замовлень для садочка 7\. Замовлення приймаються до \d+ [а-яіїєґ]+\./);
   assert.equal(box.items[0].link, 'orders.html');
   assert.equal(inbox(c).items.length, 0, 'інший садочок не отримує');
@@ -162,7 +162,7 @@ test('Telegram: підключення через /start з кодом, надс
   const msg = net.tg().slice(before).find((c) => c.body.chat_id === '777');
   assert.ok(msg, 'повідомлення в Telegram');
   assert.equal(msg.body.parse_mode, 'HTML');
-  assert.match(msg.body.text, /^<b>Новий бланк: Зимові забави<\/b>\n/);
+  assert.match(msg.body.text, /^<b>Нове свято: Зимові забави<\/b>\n/);
   assert.match(msg.body.reply_markup.inline_keyboard[0][0].url, /^https:\/\/azartstudioph-hub\.github\.io\/azart\/orders\.html\?ntf=[\w-]+$/);
 
   // бот заблокували — наступне сповіщення відключає Telegram
@@ -225,7 +225,7 @@ test('push: підписка, «пробудження» з підписом VAP
 
   // service worker читає нові: лише непрочитані
   const fresh = ok(call('notifList', { utoken: a.token, unreadOnly: true }));
-  assert.equal(fresh.items[0].title, 'Новий бланк: Push-бланк');
+  assert.equal(fresh.items[0].title, 'Нове свято: Push-бланк');
 
   // браузер відписався — сервіс відповідає 410, підписка зникає
   net.pushStatus = 410;
@@ -250,7 +250,7 @@ test('email: лист зі ссилкою, можна вимкнути; лімі
   album({ title: 'Лист-бланк' });
   const mail = g.mails.at(-1);
   assert.equal(mail.to, 'mama@example.com');
-  assert.equal(mail.subject, 'Новий бланк: Лист-бланк');
+  assert.equal(mail.subject, 'Нове свято: Лист-бланк');
   assert.match(mail.htmlBody, /https:\/\/azartstudioph-hub\.github\.io\/azart\/orders\.html\?ntf=[\w-]+/);
   assert.match(mail.htmlBody, /settings\.html#notify/);
   const sent = g.mails.length;

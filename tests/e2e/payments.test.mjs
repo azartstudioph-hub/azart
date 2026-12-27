@@ -18,7 +18,7 @@ async function placeOrder(name) {
   await page.waitForSelector('.gtile');
   await page.locator('.gsel-btn').nth(2).click();
   await page.click('#confirm');
-  await page.waitForSelector('.rrow');
+  await page.waitForSelector('.rrow, .rempty-pick');
   await page.locator('.rrow').first().locator('select[data-field="format"]').selectOption('Електронні');
   await page.fill('#customerName', name);
   await page.fill('#customerPhone', '0501234567');

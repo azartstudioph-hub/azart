@@ -7,7 +7,7 @@ import { h, icon, params, buildUrl, copyText, fmtDateShort, fmtDateLong, $ } fro
 import { api, errorText, logout } from '../api.js';
 import { loadInto } from '../ui.js';
 import { formatMoney } from '../pricing.js';
-import { sizeLabel } from '../domain.js';
+import { sizeLabel, kindergartenLabel } from '../domain.js';
 import { confirmDialog, toast } from '../modal.js';
 import { getPhotos, thumbUrl, fallbackThumbUrl } from '../drive.js';
 import { openViewer } from '../viewer.js';
@@ -175,7 +175,7 @@ function sideCard(order, admin, canSeeAll, album, ownerKey) {
     h('hr', { class: 'ord-hr' }),
     h('div', { class: 'ord-facts' },
       fact(t('order.event'), album && album.title),
-      fact(t('order.kindergarten'), album && album.kindergarten),
+      fact(t('order.kindergarten'), album && kindergartenLabel(album.kindergarten)),
       fact(t('order.group'), order.groupName),
       fact(t('order.date'), order.createdAt ? fmtDateShort(order.createdAt) : ''),
       canSeeAll ? fact(t('order.number'), '№ ' + shortNo(order.id)) : null,
@@ -284,7 +284,7 @@ loadInto(box, load, ({ order, album }) => {
   // заголовок: власнику — «Ваше замовлення», фотографу — з іменем, стороннім — просто «Замовлення»
   const owner = !admin && order.canSeeAll;
   titleEl.textContent = admin ? t('order.titleAdmin', { name: order.clientName || '—' }) : owner ? t('order.title') : t('order.titleAny');
-  subEl.textContent = [album && album.title, album && album.kindergarten, order.groupName].filter(Boolean).join(' · ') ||
+  subEl.textContent = [album && album.title, album && kindergartenLabel(album.kindergarten), order.groupName].filter(Boolean).join(' · ') ||
     (owner ? t('order.sub') : '');
   document.title = `${admin || owner ? order.clientName || t('order.title') : t('order.titleAny')} — AZART`;
 
