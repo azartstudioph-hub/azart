@@ -58,6 +58,7 @@ class Range {
     Object.assign(this, { sheet, r, c, nr, nc });
   }
   getValues() {
+    this.sheet.calls++;                       // скільки разів читали аркуш (перевірка кешу читань)
     const out = [];
     for (let i = 0; i < this.nr; i++) {
       const row = [];

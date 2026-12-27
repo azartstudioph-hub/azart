@@ -8,7 +8,10 @@
  *  - відсутні колонки/аркуші створюються автоматично.
  */
 
-var DB_ = { ss: null, headers: {} };
+// memo — значення аркушів, уже прочитані в цьому запиті сайту (memoOn вмикає doPost): сторінка замовлення
+// чи список не читають ті самі аркуші по кілька разів. Скидається після будь-якого запису в аркуш
+// і при вході під замок (під замком дані завжди свіжі — інший запит міг щойно щось записати).
+var DB_ = { ss: null, headers: {}, memo: {}, memoOn: false };
 
 function ApiError_(code, message) {
   this.name = 'ApiError';
@@ -144,13 +147,73 @@ function ser_(type, v) {
 // Читання / запис
 // ---------------------------------------------------------------
 
-/** Усі рядки аркуша як об'єкти (з __row - номер рядка в таблиці). */
-function readAll_(name) {
+/** Сирі значення аркуша (з кешу цього запиту, якщо аркуш ще не змінювали). */
+function sheetValues_(name) {
+  if (!DB_.memo) DB_.memo = {};
+  var hit = DB_.memoOn ? DB_.memo[name] : null;
+  if (hit) return hit;
   var sh = sheet_(name);
   var hs = headers_(sh, name);
   var lastRow = sh.getLastRow();
-  if (lastRow < 2) return [];
-  var values = sh.getRange(2, 1, lastRow - 1, hs.length).getValues();
+  var values = lastRow < 2 ? [] : sh.getRange(2, 1, lastRow - 1, hs.length).getValues();
+  var out = { hs: hs, values: values };
+  if (DB_.memoOn) DB_.memo[name] = out;
+  return out;
+}
+
+/** Виконати запит сайту з кешем читань (після — кеш порожній). */
+function withMemo_(fn) {
+  DB_.memo = {};
+  DB_.memoOn = true;
+  try { return fn(); } finally { DB_.memoOn = false; DB_.memo = {}; }
+}
+
+/** Аркуш змінено — наступне читання йде в таблицю. */
+function forget_(name) {
+  if (DB_.memo) delete DB_.memo[name];
+  if (HOT_SHEETS_[name] && !DB_.alt) {
+    try { CacheService.getScriptCache().put('rowsv:' + name, Utilities.getUuid().slice(0, 8), 21600); } catch (e) { /* кеш недоступний — не страшно */ }
+  }
+}
+
+// Невеликі аркуші, які читає майже кожна сторінка батьків (список свят, сторінка свята, фото груп).
+// Між запитами вони тримаються в кеші до хвилини; будь-який запис через сайт кеш одразу скидає,
+// а ручна правка в таблиці стане видно на сайті не пізніше ніж за хвилину.
+var HOT_SHEETS_ = { Albums: true, GroupPhotos: true };
+var HOT_TTL_SEC_ = 60;
+
+function hotVersion_(cache, name) {
+  var v = cache.get('rowsv:' + name);
+  if (!v) { v = Utilities.getUuid().slice(0, 8); cache.put('rowsv:' + name, v, 21600); }
+  return v;
+}
+
+/** Усі рядки аркуша як об'єкти (з __row - номер рядка в таблиці). Щоразу нові об'єкти — їх можна змінювати. */
+function readAll_(name) {
+  // запит сайту поза замком: невеликі «гарячі» аркуші — з кешу між запитами (див. HOT_SHEETS_)
+  var hot = DB_.memoOn && !DB_.locked && !DB_.alt && HOT_SHEETS_[name];
+  var cache = null, key = '';
+  if (hot) {
+    try {
+      cache = CacheService.getScriptCache();
+      // версію беремо ДО читання таблиці: якщо хтось запише між ними, наш знімок ляже під стару версію й не знадобиться
+      key = 'rows:' + name + ':' + hotVersion_(cache, name);
+      var raw = cache.get(key);
+      if (raw) return JSON.parse(raw);
+    } catch (e) { cache = null; }
+  }
+  var list = readSheet_(name);
+  if (cache) {
+    try { var s = JSON.stringify(list); if (s.length < 90000) cache.put(key, s, HOT_TTL_SEC_); } catch (e2) { /* завеликий — без кешу */ }
+  }
+  return list;
+}
+
+function readSheet_(name) {
+  var cached = sheetValues_(name);
+  var hs = cached.hs;
+  var values = cached.values;
+  if (!values.length) return [];
   var types = typeMap_(name);
   var keyName = SCHEMAS[name][0][0];
   var keyIdx = hs.indexOf(keyName);
@@ -176,6 +239,7 @@ function toRow_(hs, types, obj) {
 
 function appendRows_(name, objs) {
   if (!objs.length) return;
+  forget_(name);
   var sh = sheet_(name);
   var hs = headers_(sh, name);
   var types = typeMap_(name);
@@ -204,10 +268,12 @@ function isCellLimitError_(e) {
  * Після виконання повертає основну таблицю.
  */
 function inDb_(ss, fn) {
-  var prev = { ss: DB_.ss, headers: DB_.headers };
+  var prev = { ss: DB_.ss, headers: DB_.headers, memo: DB_.memo, alt: DB_.alt };
   DB_.ss = ss;
   DB_.headers = {};
-  try { return fn(); } finally { DB_.ss = prev.ss; DB_.headers = prev.headers; }
+  DB_.memo = {};
+  DB_.alt = true;                                     // інша таблиця (архів): спільний кеш не чіпаємо
+  try { return fn(); } finally { DB_.ss = prev.ss; DB_.headers = prev.headers; DB_.memo = prev.memo; DB_.alt = prev.alt; }
 }
 
 /**
@@ -216,6 +282,7 @@ function inDb_(ss, fn) {
  * ім'я на кшталт «=IMPORTDATA(...)» стало б формулою, а телефон — числом.
  */
 function writeRow_(name, obj) {
+  forget_(name);
   var sh = sheet_(name);
   var hs = headers_(sh, name);
   var types = typeMap_(name);
@@ -224,32 +291,57 @@ function writeRow_(name, obj) {
   sh.getRange(obj.__row, 1, 1, hs.length).setValues([row]);
 }
 
-/** Видаляє рядки, для яких keep(obj) === false. Повертає кількість видалених. */
+/**
+ * Видаляє рядки, для яких shouldDelete(obj) === true. Повертає кількість видалених.
+ * Рядки видаляються саме як рядки (знизу вгору, суцільними блоками), а аркуш не переписується:
+ * ваші формули у власних колонках, кольори й нотатки лишаються при своїх рядках, а ручна правка
+ * в інших рядках у цей момент не губиться.
+ */
 function deleteWhere_(name, shouldDelete) {
   var sh = sheet_(name);
   var hs = headers_(sh, name);
   var lastRow = sh.getLastRow();
   if (lastRow < 2) return 0;
   var types = typeMap_(name);
-  var range = sh.getRange(2, 1, lastRow - 1, hs.length);
-  var values = range.getValues();
+  var values = sh.getRange(2, 1, lastRow - 1, hs.length).getValues();
+  var del = [];
   var keep = [];
-  var removed = 0;
   for (var i = 0; i < values.length; i++) {
     var o = {};
     for (var c = 0; c < hs.length; c++) { if (hs[c]) o[hs[c]] = coerce_(types[hs[c]] || 's', values[i][c]); }
-    if (shouldDelete(o)) removed++;
+    if (shouldDelete(o)) del.push(i + 2);
     else keep.push(values[i]);
   }
-  if (!removed) return 0;
-  // Спочатку записуємо те, що залишається, потім очищуємо хвіст.
-  if (keep.length) {
-    textRuns_(hs, types).forEach(function (r) { sh.getRange(2, r[0], keep.length, r[1]).setNumberFormat('@'); });
-    sh.getRange(2, 1, keep.length, hs.length).setValues(keep);
+  if (!del.length) return 0;
+  forget_(name);
+  var pieces = 0;
+  for (var q = 0; q < del.length; q++) { if (q === 0 || del[q - 1] !== del[q] - 1) pieces++; }
+  if (pieces > 150) {
+    // дуже розкидані рядки (сотні окремих шматків) — один перезапис швидший за сотні видалень
+    if (keep.length) {
+      textRuns_(hs, types).forEach(function (r) { sh.getRange(2, r[0], keep.length, r[1]).setNumberFormat('@'); });
+      sh.getRange(2, 1, keep.length, hs.length).setValues(keep);
+    }
+    sh.getRange(2 + keep.length, 1, values.length - keep.length, hs.length).clearContent();
+    return del.length;
   }
-  var tail = values.length - keep.length;
-  if (tail > 0) sh.getRange(2 + keep.length, 1, tail, hs.length).clearContent();
-  return removed;
+  // суцільні блоки знизу вгору: номери вищих рядків не зсуваються
+  var blocks = [];
+  for (var k = del.length - 1; k >= 0; k--) {
+    var end = del[k], start = end;
+    while (k > 0 && del[k - 1] === start - 1) { start--; k--; }
+    blocks.push([start, end - start + 1]);
+  }
+  blocks.forEach(function (b) {
+    // аркуш не може лишитися зовсім без рядків під заголовком — останній рядок очищуємо, а не видаляємо
+    if (b[0] + b[1] - 1 >= sh.getMaxRows() && b[0] === 2) {
+      if (b[1] > 1) sh.deleteRows(3, b[1] - 1);
+      sh.getRange(2, 1, 1, sh.getMaxColumns()).clearContent();
+    } else {
+      sh.deleteRows(b[0], b[1]);
+    }
+  });
+  return del.length;
 }
 
 // ---------------------------------------------------------------
@@ -261,8 +353,8 @@ function withLock_(fn) {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(AZART.LOCK_WAIT_MS)) fail_('BUSY', 'Сервер зайнятий, спробуйте ще раз за кілька секунд.');
   DB_.locked = true;
+  DB_.memo = {};                                  // під замком читаємо свіже
   try {
-    // Кеш заголовків і таблиці діє лише в межах одного виклику.
     return fn();
   } finally {
     DB_.locked = false;

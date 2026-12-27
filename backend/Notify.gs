@@ -137,6 +137,7 @@ function apiNotifRead_(req) {
  * fn(obj) повертає нове значення або undefined (лишити як є). Повертає кількість змінених.
  */
 function updateColumn_(name, column, fn) {
+  forget_(name);
   var sh = sheet_(name);
   var hs = headers_(sh, name);
   var col = hs.indexOf(column);
@@ -197,6 +198,42 @@ function notifyUsers_(users, n, opts) {
   if (opts.deliver === false) return rows.length;
   if (opts.inline || rows.length <= NOTIFY.INLINE_MAX) deliverPending();
   else scheduleDelivery_();
+  return rows.length;
+}
+
+/**
+ * Багато різних сповіщень за один запис (наприклад, кожному клієнту — його посилання на електронні фото).
+ * entries: [{ user, n: { type, pref, title, body, link, key } }]. Аркуш читається й дописується один раз,
+ * а не на кожне сповіщення: так видача на сотні замовлень не впирається в ліміт часу Apps Script.
+ */
+function notifyMany_(entries, opts) {
+  opts = opts || {};
+  var list = (entries || []).filter(function (e) {
+    return e && e.user && e.user.id && e.user.status !== 'blocked' && (!e.n.pref || notifyTypeOn_(e.n.pref)) &&
+      (opts.force || userWants_(e.user, e.n.pref));
+  });
+  if (!list.length) return 0;
+  var rows = withLock_(function () {
+    var seen = {};
+    readAll_(SHEETS.NOTIFS).forEach(function (x) { if (x.key) seen[x.key + '|' + x.userId] = true; });
+    var now = iso_();
+    var out = [];
+    list.forEach(function (e) {
+      var n = e.n;
+      if (n.key && seen[n.key + '|' + e.user.id]) return;
+      if (n.key) seen[n.key + '|' + e.user.id] = true;
+      out.push({
+        id: newId_(), userId: e.user.id, type: String(n.type || 'info'), title: String(n.title || '').slice(0, 200),
+        body: String(n.body || '').slice(0, 1000), link: String(n.link || '').slice(0, 300), key: n.key || '',
+        createdAt: now, readAt: '', sent: ''
+      });
+    });
+    appendRows_(SHEETS.NOTIFS, out);
+    return out;
+  });
+  if (!rows.length) return 0;
+  CacheService.getScriptCache().put('ntfv', Utilities.getUuid().slice(0, 8), 21600);
+  if (opts.deliver !== false) { if (rows.length <= NOTIFY.INLINE_MAX) deliverPending(); else scheduleDelivery_(); }
   return rows.length;
 }
 

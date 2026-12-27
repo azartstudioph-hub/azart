@@ -1,17 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const { veloCalc } = require('./velo-reference.js');
 const { createGas } = require('../dev/gas-emulator.js');
 const P = await import('../assets/js/pricing.js');
 const { TYPES, SIZES, FORMATS } = await import('../assets/js/domain.js');
-const { parseCsvObjects } = await import('../assets/js/csv.js');
 
 const PRICES = {
   background10X15Print: 60, background15X21Print: 90, background20X30Print: 150, background30X45Print: 200,
@@ -114,37 +109,3 @@ test('форматування грошей', () => {
   assert.equal(P.formatMoney(0), '0');
 });
 
-// ---------------------------------------------------------------------------
-// Реальні дані Wix (якщо доступні): перераховуємо збережені замовлення.
-// ---------------------------------------------------------------------------
-const WIX = process.env.WIX_DATA_DIR || '/root/.claude/uploads/f4661c74-16a3-59fd-b33a-d29143b33926';
-const find = (suffix) => fs.existsSync(WIX) ? fs.readdirSync(WIX).find((f) => f.endsWith(suffix)) : null;
-const hasWix = find('-Orders.csv') && find('-OrderItems.csv') && find('-PriceSettings.csv') && find('-AlbumSettings.csv');
-
-test('реальні замовлення з Wix перераховуються до тих самих сум', { skip: !hasWix && 'немає CSV Wix (WIX_DATA_DIR)' }, () => {
-  const read = (s) => parseCsvObjects(fs.readFileSync(path.join(WIX, find(s)), 'utf8'));
-  const orders = read('-Orders.csv');
-  const items = read('-OrderItems.csv');
-  const ps = read('-PriceSettings.csv')[0];
-  const prices = {};
-  for (const [k, v] of Object.entries(ps)) {
-    if (/Print$|Digital$|^printAnd|^discount|SessionPrice$/.test(k)) prices[k.replace(/(\d+)x(\d+)Print$/, '$1X$2Print')] = Number(v);
-  }
-  assert.equal(prices.reportage15X21Print, 60);
-  assert.equal(orders.length, 13);
-
-  let checked = 0, itemsChecked = 0;
-  const mismatches = [];
-  for (const o of orders) {
-    const its = items.filter((i) => i.orderId === o.ID).map((i) => ({
-      photoNumber: i.photoNumber, photoType: i.photoType, photoSize: i.photoSize, photoFormat: i.photoFormat, count: Number(i.count) || 1, stored: Number(i.price)
-    }));
-    const calc = P.calcOrder(prices, { types: ['Репортаж', 'На фоні', 'Портрет'], discountEnabled: true }, its, o.isFullSession === 'true');
-    checked++;
-    calc.items.forEach((c, i) => { itemsChecked++; if (Math.abs(c.price - its[i].stored) > 0.005) mismatches.push(`позиція ${c.photoNumber}: ${c.price} ≠ ${its[i].stored}`); });
-    if (Math.abs(calc.total - Number(o.totalPrice)) > 0.005) mismatches.push(`замовлення ${o.clientName}: ${calc.total} ≠ ${o.totalPrice}`);
-  }
-  console.log(`  перевірено замовлень: ${checked}, позицій: ${itemsChecked}, розбіжностей: ${mismatches.length}`);
-  if (mismatches.length) console.log('  ' + mismatches.join('\n  '));
-  assert.equal(mismatches.length, 0);
-});

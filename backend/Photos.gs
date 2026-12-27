@@ -567,17 +567,19 @@ function apiDeliverySend_(req) {
   // сповіщення: одній людині — одне на кожне замовлення (посилання різні)
   var users = {};
   allUsers_().forEach(function (u) { users[u.id] = u; });
-  var total = 0;
-  notes.forEach(function (n) {
+  // усі сповіщення — одним записом (а не читанням аркуша сповіщень на кожне замовлення)
+  var total = notifyMany_(notes.map(function (n) {
     var d = n.delivery;
-    total += notifyUsers_([users[n.userId]], {
-      type: 'photos', pref: 'photos',
-      title: 'Ваші електронні фото готові',
-      body: 'Фото з бланка «' + album.title + '» (' + d.count + ' фото) можна переглянути й завантажити за посиланням.',
-      link: deliveryLink_(d.token), key: 'ph:' + d.id + ':' + (d.notified || 1)
-    }, { force: true, deliver: false });
-  });
-  if (total) { if (total <= NOTIFY.INLINE_MAX) deliverPending(); else scheduleDelivery_(); }
+    return {
+      user: users[n.userId],
+      n: {
+        type: 'photos', pref: 'photos',
+        title: 'Ваші електронні фото готові',
+        body: 'Фото зі свята «' + album.title + '» (' + d.count + ' фото) можна переглянути й завантажити за посиланням.',
+        link: deliveryLink_(d.token), key: 'ph:' + d.id + ':' + (d.notified || 1)
+      }
+    };
+  }), { force: true });
 
   return {
     results: results, notified: total, shareFailed: failed,

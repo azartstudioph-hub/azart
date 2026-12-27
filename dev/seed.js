@@ -55,7 +55,10 @@ function seed(gas, { password = 'admin' } = {}) {
 
   // фото груп (SVG-заглушки з dev-сервера)
   const photos = [1, 2, 3, 4, 5, 6].map((n) => ({ kindergarten: 'Сад 7', groupName: 'Група ' + n, photoUrl: `https://example.invalid/group-${n}.svg` }));
-  call('importData', { data: { groupPhotos: photos } });
+  gas.run('withLock_', () => {
+    const rows = gas.run('readAll_', 'GroupPhotos');
+    photos.forEach((p) => gas.run('upsertGroupPhoto_', rows, p.kindergarten, p.groupName, p.photoUrl));
+  });
   return { token, albums: { a1, a2, a3, a4 } };
 }
 
