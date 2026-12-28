@@ -231,9 +231,13 @@ function start(album, prices, edit = null) {
   const nextText = h('span');
   const nextBox = h('div', { class: 'fnext', role: 'status', hidden: true }, icon('gift', 18), nextText);
 
-  /** Найближчий бонус, якого ще немає: подарунок (електронні) або більший відсоток знижки. */
-  function nextBonus(base, res) {
+  /**
+   * Найближчий бонус, якого ще немає: подарунок (електронні) або більший відсоток знижки.
+   * До відсотка рахуємо від суми після подарунка — подаровані електронні фото клієнт не оплачує.
+   */
+  function nextBonus(res) {
     const opts = [];
+    const base = res.discountBase;
     const gt = Number(prices.discountThreshold) || 0;
     if (album.discountEnabled && gt > 0 && !res.gift && base < gt) opts.push({ at: gt, text: (n) => t('form.nextGift', { n }) });
     [['discountPriceThreshold', 'discountPercent'], ['discountPriceThreshold2', 'discountPercent2'], ['discountPriceThreshold3', 'discountPercent3']].forEach(([a, p]) => {
@@ -365,6 +369,17 @@ function start(album, prices, edit = null) {
   }
 
   // ---- розрахунок і малювання --------------------------------------------------
+  /** Зміна замовлення: фото, розміри, формати й кількість поки ті самі, що в оформленому (як sameItems_ на сервері). */
+  function sameAsSaved(res) {
+    const was = edit ? edit.order.items : null;
+    if (!was || was.length !== res.items.length || !!edit.order.isFullSession !== res.fullSession) return false;
+    return res.items.every((n, i) => {
+      const o = was[i];
+      return String(o.photoNumber) === String(n.photoNumber) && o.photoType === n.photoType &&
+        normSize(o.photoSize) === normSize(n.photoSize) && o.photoFormat === n.savedFormat && Number(o.count) === n.count;
+    });
+  }
+
   function calc() {
     const filled = items.filter((i) => !isEmpty(i));
     const res = calcOrder(prices, album, filled.map((i) => ({
@@ -372,6 +387,12 @@ function start(album, prices, edit = null) {
       photoSize: i.photoFormat === FORMAT_DIGITAL ? '' : i.photoSize,
       photoFormat: i.photoFormat, count: i.count
     })), fullSession && sessionAvailable);
+    // нічого не змінено — сервер лишить суму, за якою замовлення оформлено; показуємо саме її
+    if (sameAsSaved(res) && res.total !== totalBefore) {
+      res.total = totalBefore;
+      res.items.forEach((it, i) => { it.price = Number(edit.order.items[i].price) || 0; });
+      res.kept = true;
+    }
     items.forEach((i) => { i.price = 0; });
     filled.forEach((it, idx) => { it.price = res.items[idx].price; });
     return { res, filled };
@@ -422,14 +443,14 @@ function start(album, prices, edit = null) {
     }
 
     const msgs = [];
-    if (!res.fullSession) {
+    if (!res.fullSession && !res.kept) {
       if (res.gift) msgs.push(t('form.gift'));
       if (res.percent > 0) msgs.push(t('form.percent', { n: res.percent }));
     }
     discountBox.hidden = !msgs.length;
     discountText.replaceChildren(...msgs.map((m) => h('div', null, m)));
     // наступна знижка близько: «Ще 90 грн — і електронні фото в подарунок»
-    const next = res.fullSession || !filled.length ? null : nextBonus(res.baseTotal, res);
+    const next = res.fullSession || res.kept || !filled.length ? null : nextBonus(res);
     nextBox.hidden = !next;
     if (next) nextText.textContent = next;
 

@@ -4,6 +4,9 @@
  * «AlbumSettings (Item)» та «PortraitAlbumSettings (Item)»
  * (лише замість глобальних змінних — аргументи функції).
  * Використовується тестами для перевірки, що нова реалізація дає ті самі суми.
+ *
+ * Єдина свідома відмінність від Wix (на прохання фотографа, грудень 2026): пороги відсоткової
+ * знижки рахуються від суми після подарунка, тобто без подарованих електронних фото.
  */
 function veloCalc({ priceSettings, currentAlbum, orderItems, isFullSession, portraitSessionPrice }) {
   function getPriceKey(type) {
@@ -52,7 +55,8 @@ function veloCalc({ priceSettings, currentAlbum, orderItems, isFullSession, port
   function getOrderPercentDiscount() {
     if (!priceSettings) return 0;
     let total = 0;
-    orderItems.forEach((item) => { total += calculateBaseItemPrice(item.photoType, item.photoSize, item.photoFormat, item.count); });
+    const freeDigital = isDiscountActive();
+    orderItems.forEach((item) => { total += calculateItemPrice(item, freeDigital); });   // у Wix: calculateBaseItemPrice
     const threshold1 = Number(priceSettings.discountPriceThreshold || 0);
     const percent1 = Number(priceSettings.discountPercent || 0);
     const threshold2 = Number(priceSettings.discountPriceThreshold2 || 0);

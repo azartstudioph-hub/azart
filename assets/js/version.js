@@ -1,7 +1,7 @@
 // Версія серверної частини (backend/*.gs), з якою працює ця версія сайту.
 // Коли змінюється сервер, тут і в AZART.VERSION (backend/Config.gs) ставиться та сама нова дата:
 // адмінка порівнює їх і нагадує оновити Apps Script, якщо сайт уже новіший за сервер.
-export const SERVER_VERSION = '2026.12.27';
+export const SERVER_VERSION = '2026.12.28';
 
 /** Сервер старіший за сайт? Версії — дати РРРР.ММ.ДД (рядки порівнюються як дати). */
 export function serverOutdated(serverVersion) {
