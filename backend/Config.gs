@@ -11,7 +11,7 @@
 var AZART = {
   // Версія сервера — дата РРРР.ММ.ДД. Та сама дата стоїть у assets/js/version.js: якщо сайт новіший,
   // адмінка нагадає оновити файли Apps Script (Розгорнути → Нова версія).
-  VERSION: '2026.12.28.3',
+  VERSION: '2026.12.28.4',
   TZ: 'Europe/Kiev',
   // Адреса сайту — для кнопок у Telegram і посилань у листах (можна змінити властивістю SITE_URL)
   SITE_URL: 'https://azartstudioph-hub.github.io/azart/',
@@ -251,6 +251,8 @@ var PROPS = {
   LIQPAY_PRIVATE_KEY: 'LIQPAY_PRIVATE_KEY',
   // Необов'язково: адреса /exec для повідомлень LiqPay, якщо автоматична не підходить
   LIQPAY_SERVER_URL: 'LIQPAY_SERVER_URL',
+  // Коли адміністратор востаннє відкривав «Звіти» — попередження про збої в адмінці лише про новіші
+  ERRORS_SEEN_AT: 'ERRORS_SEEN_AT',
   // Лише для локальної розробки: адреса імітації LiqPay замість https://www.liqpay.ua
   LIQPAY_BASE: 'LIQPAY_BASE'
 };

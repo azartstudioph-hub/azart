@@ -191,3 +191,19 @@ test('фотограф тисне «Отримано готівку», а клі
   assert.match(await page.locator('.mk-cash').textContent(), /180\sгрн/);
   assert.equal(await page.locator('.mk-chip.is-cash').count(), 0);
 });
+
+test('попередження про збої: відкрили «Звіти» — плашка зникає й після перезавантаження не повертається', async () => {
+  app.gas.advance ? app.gas.advance(3000) : null;
+  app.gas.run('logEvent_', 'error', 'api', 'Перевірка плашки', '', '');
+  const page = await adminPage();
+  await page.goto(`${app.url}/admin.html`);
+  await page.waitForSelector('.adm-warn-errors');
+  await page.click('.adm-warn-errors .btn');
+  await page.waitForSelector('.modal :text("Перевірка плашки")');
+  assert.equal(await page.locator('.adm-warn-errors').count(), 0);
+  await page.reload();
+  await page.waitForSelector('.adm-card');
+  assert.equal(await page.locator('.adm-warn-errors').count(), 0);
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+  assert.deepEqual(page.errors, []);
+});

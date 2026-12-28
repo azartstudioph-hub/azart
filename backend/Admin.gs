@@ -88,7 +88,8 @@ function adminWarnings_() {
   }
   var errors = 0;
   var since = iso_(new Date(Date.now() - 2 * 86400000));
-  try { readAll_(SHEETS.EVENTS).forEach(function (e) { if (e.level === 'error' && e.at >= since) errors++; }); } catch (e) { /* не критично */ }
+  var seen = String(prop_(PROPS.ERRORS_SEEN_AT) || '');      // уже переглянуті у «Звітах» не нагадуємо
+  try { readAll_(SHEETS.EVENTS).forEach(function (e) { if (e.level === 'error' && e.at >= since && e.at > seen) errors++; }); } catch (e) { /* не критично */ }
   if (errors) out.push({ code: 'RECENT_ERRORS', count: errors });
   return out;
 }
@@ -699,6 +700,7 @@ function apiAdminReports_(req) {
     if (daysBetween_(from, to) > 400) fail_('BAD_REQUEST', 'Період до 400 днів');
     return { report: buildReport_(from, to) };
   }
+  setProp_(PROPS.ERRORS_SEEN_AT, iso_());
   var rows = readAll_(SHEETS.REPORTS).sort(function (a, b) { return a.at < b.at ? 1 : -1; });
   var unseen = rows.filter(function (r) { return !r.seenAt; });
   if (unseen.length) {

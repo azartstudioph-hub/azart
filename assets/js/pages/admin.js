@@ -110,7 +110,7 @@ function warningsBox(list, openSettings, openReports) {
     if (w.code === 'RECENT_ERRORS') {
       const b = h('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, t('admin.openReports'));
       b.addEventListener('click', openReports);
-      return h('div', { class: 'note note-error' }, icon('info', 20), h('div', null, h('p', null, t('admin.wErrors', { n: w.count })), b));
+      return h('div', { class: 'note note-error adm-warn-errors' }, icon('info', 20), h('div', null, h('p', null, t('admin.wErrors', { n: w.count })), b));
     }
     return null;
   }));
@@ -289,7 +289,7 @@ function dashboard(data) {
   // звіти: нові замовлення, оплати, видача й збої за період (позначка — скільки нових)
   const reportsBtn = h('button', { class: 'adm-link adm-reports', type: 'button' }, icon('chart', 16), h('span', null, t('rep.title')),
     data.reports ? h('span', { class: 'adm-badge' }, String(data.reports)) : null);
-  const openReports = () => { openReportsModal(); const b = reportsBtn.querySelector('.adm-badge'); if (b) b.remove(); };
+  const openReports = () => { openReportsModal(); root.querySelectorAll('.adm-reports .adm-badge, .adm-warn-errors').forEach((el) => el.remove()); };
   reportsBtn.addEventListener('click', openReports);
   const outBtn = h('button', { class: 'adm-link', type: 'button' }, icon('logout', 16), h('span', null, t('admin.logout')));
   outBtn.addEventListener('click', () => { logout(); location.reload(); });
