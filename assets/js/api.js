@@ -107,6 +107,22 @@ export async function api(action, params = {}, options = {}) {
   throw lastErr;
 }
 
+/**
+ * Те саме, що api(), але відповідь кілька хвилин пам'ятається в межах вкладки (sessionStorage):
+ * шлях «форма → галерея → форма» не питає сервер про бланк і ціни щоразу. Адміністратору — завжди свіже.
+ */
+export async function cachedApi(action, params = {}, ttlMs = 180000) {
+  if (isAdminLoggedIn()) return api(action, params);
+  const key = 'azart_c:' + action + ':' + JSON.stringify(params);
+  try {
+    const hit = JSON.parse(sessionStorage.getItem(key) || 'null');
+    if (hit && Date.now() - hit.t < ttlMs) return hit.v;
+  } catch (e) { /* без кешу */ }
+  const v = await api(action, params);
+  try { sessionStorage.setItem(key, JSON.stringify({ t: Date.now(), v })); } catch (e) { /* переповнено — не страшно */ }
+  return v;
+}
+
 /** Людський текст помилки для показу користувачу. */
 export function errorText(e) {
   if (e instanceof ApiError) return e.message;

@@ -120,8 +120,13 @@ test('батьки: дата своєї групи; загальна дата м
   assert.match(await guest.locator('.fchip:has(.ico)').last().textContent(), new RegExp(`до ${uk(day(10))}`));
   assert.equal(await guest.locator('.fsubmit').isDisabled(), false);
   await guest.goto(`${app.url}/form.html?album=${a.id}&group=DEMO_G1&groupName=${encodeURIComponent('Група 1')}`);
-  await guest.waitForSelector('.note-warn');
-  assert.match(await guest.locator('.note-warn').textContent(), /Прийом замовлень за цим бланком завершено/);
+  // прийом завершено — одразу вгорі, а не лише біля неактивної кнопки; у галерею не пускаємо
+  await guest.waitForSelector('.fclosed');
+  assert.match(await guest.locator('.fclosed').textContent(), /Прийом замовлень завершено/);
+  assert.match(await guest.locator('.fchip.is-closed').textContent(), /завершено/);
   assert.equal(await guest.locator('.fsubmit').isDisabled(), true);
+  assert.equal(await guest.locator('button:has-text("Перейти до перегляду фотографій")').isVisible(), false);
+  await guest.goto(`${app.url}/gallery.html?album=${a.id}&group=DEMO_G1&groupName=${encodeURIComponent('Група 1')}`);
+  await guest.waitForSelector('.state h2:has-text("Прийом замовлень завершено")');
   assert.deepEqual([...guest.errors, ...p5.errors, ...p1.errors], []);
 });

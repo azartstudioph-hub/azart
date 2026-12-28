@@ -4,7 +4,7 @@
 import { mountBareLayout } from '../layout.js';
 import { t, getLang, tv } from '../i18n.js';
 import { h, icon, params, buildUrl, $, uid, fmtDateLong, fmtDateShort, store } from '../util.js';
-import { api, errorText, requestId, ApiError, isAdminLoggedIn } from '../api.js';
+import { api, cachedApi, errorText, requestId, ApiError, isAdminLoggedIn } from '../api.js';
 import { loadingState, errorState } from '../ui.js';
 import { toast, openModal, confirmDialog } from '../modal.js';
 import { FORMAT_DIGITAL, TYPE_PORTRAIT, groupKey, cleanGroupName, isPortraitAlbum, normSize, photoNumber } from '../domain.js';
@@ -33,15 +33,15 @@ const { titleEl } = mountBareLayout({
 });
 const app = $('#app');
 
-// Повернення кнопкою «Назад» браузера може віддати стару копію сторінки — перечитуємо чернетку.
-window.addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
+// Повернення кнопкою «Назад» браузера може віддати стару копію сторінки — сторінка перечитується
+// (theme.js), а з нею й чернетка.
 
 async function boot() {
   app.replaceChildren(h('div', { class: 'container' }, loadingState()));
   try {
     if (!albumId) throw new Error(t('form.noAlbum'));
     const [{ album }, { prices }, found] = await Promise.all([
-      api('getAlbum', { id: albumId }), api('getPrices'),
+      cachedApi('getAlbum', { id: albumId }), cachedApi('getPrices'),
       editId ? api('getOrder', { id: editId, ...(editKeyParam ? { key: editKeyParam } : {}) }) : null
     ]);
     let edit = null;
@@ -218,9 +218,19 @@ function start(album, prices, edit = null) {
     h('h2', null, t('form.dataTitle')),
     h('div', { class: 'field' }, h('label', { class: 'label', for: 'customerName' }, t('form.nameLabel')), nameInput, nameErr),
     h('div', { class: 'field' }, h('label', { class: 'label', for: 'customerPhone' }, t('form.phoneLabel')), phoneInput, phoneErr),
-    deadline ? h('div', { class: 'fchip' }, icon('calendar', 20), h('span', null, t('form.deadline', { date: fmtDateLong(deadline, getLang()) }))) : null);
+    deadline ? h('div', { class: 'fchip' + (closed ? ' is-closed' : '') }, icon('calendar', 20),
+      h('span', null, t(closed ? 'blanks.deadlineClosed' : 'form.deadline', { date: fmtDateLong(deadline, getLang()) }))) : null);
 
-  const toGalleryBtn = h('button', { class: 'btn btn-primary btn-lg btn-block', type: 'button', onclick: goGallery }, t('form.toGallery'));
+  // прийом завершено — у галерею не пускаємо: обирати фото вже немає сенсу
+  const toGalleryBtn = h('button', { class: 'btn btn-primary btn-lg btn-block', type: 'button', onclick: goGallery, hidden: closed }, t('form.toGallery'));
+  if (closed) [nameInput, phoneInput, commentInput].forEach((el) => { el.disabled = true; });
+
+  /** Прийом замовлень завершено: одразу вгорі, а не лише біля неактивної кнопки внизу. */
+  const closedNote = closed ? h('div', { class: 'note note-warn fclosed', role: 'alert' }, icon('lock', 20),
+    h('div', null,
+      h('b', null, t('form.closedTitle')),
+      h('span', null, deadline ? t('blanks.deadlineClosed', { date: fmtDateLong(deadline, getLang()) }) : t('form.closed')),
+      h('a', { class: 'frecent-link', href: 'orders.html' }, t('form.closedOther'), icon('arrowRight', 15)))) : null;
 
   const side = h('aside', { class: 'fside' },
     h('section', { class: 'fcard fcomment' }, h('h2', null, t('form.commentTitle')), commentInput),
@@ -237,6 +247,7 @@ function start(album, prices, edit = null) {
   const photoSection = h('section', { class: 'fmain', id: 'Photo' }, h('div', { class: 'fcard frows' }, rows.el), side);
 
   app.replaceChildren(h('div', { class: 'container form-wrap' },
+    closedNote,
     edit ? editBanner() : recentNote(),
     h('section', { class: 'ftop' }, stepsCard, h('div', { class: 'fright' }, dataCard, toGalleryBtn)),
     h('hr', { class: 'form-rule' }),

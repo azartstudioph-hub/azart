@@ -2,7 +2,7 @@
 import { mountLayout } from '../layout.js';
 import { t } from '../i18n.js';
 import { h, icon, params, buildUrl, $ } from '../util.js';
-import { api, errorText, isAdminLoggedIn } from '../api.js';
+import { api, cachedApi, errorText, isAdminLoggedIn } from '../api.js';
 import { loadInto } from '../ui.js';
 import { getGroups } from '../drive.js';
 import { toast } from '../modal.js';
@@ -91,7 +91,7 @@ function groupCard(album, g, photos, counts, state) {
 
 async function load() {
   if (!albumId) throw new Error(t('groups.noAlbum'));
-  const { album } = await api('getAlbum', { id: albumId });
+  const { album } = await cachedApi('getAlbum', { id: albumId });
   if (!album.driveFolderId) return { album, groups: [], photos: {}, counts: {} };
   const [groups, lib, cnt] = await Promise.all([
     getGroups(album.driveFolderId, { fresh: true }),

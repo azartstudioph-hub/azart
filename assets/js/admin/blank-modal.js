@@ -67,7 +67,9 @@ export function openBlankModal({ album = null, prices = {} } = {}) {
       types: album ? [...album.types] : ['Репортаж', 'На фоні'],
       sizes: album ? [...album.sizes] : [...SIZES],
       formats: album ? [...album.formats] : [...FORMATS],
-      kindergarten: (album && album.kindergarten) || CONFIG.KINDERGARTENS[0],
+      // новий бланк: садочок обирається свідомо (а не «Сад 1» за замовчуванням) — інакше сповіщення
+      // про новий бланк легко надіслати батькам не того садочка
+      kindergarten: (album && album.kindergarten) || '',
       ranges: (album && album.typeRanges ? album.typeRanges : []).map((r) => ({ _id: uid(), from: r.from, to: r.to, type: r.type, group: r.group || '' })),
       // окремі кінцеві дати груп: [{ group, deadline }]
       groupDeadlines: (album && album.groupDeadlines ? album.groupDeadlines : []).map((g) => ({ group: g.group, deadline: g.deadline })),
@@ -109,10 +111,18 @@ export function openBlankModal({ album = null, prices = {} } = {}) {
     });
     sizeCol.addEventListener('change', () => { state.sizes = [...sizeCol.querySelectorAll('input:checked')].map((b) => b.value); });
     formatCol.addEventListener('change', () => { state.formats = [...formatCol.querySelectorAll('input:checked')].map((b) => b.value); });
-    kgCol.addEventListener('change', () => { state.kindergarten = kgCol.querySelector('input:checked').value; });
+    kgCol.addEventListener('change', () => {
+      state.kindergarten = kgCol.querySelector('input:checked').value;
+      kgCol.classList.remove('is-invalid');
+      cardErr.hidden = true;
+      paintNotify();
+    });
 
     const titleInput = h('input', { class: 'input bm-lg', type: 'text', id: 'bm-title', maxlength: '120', autocomplete: 'off', value: album ? album.title : '' });
     const titleErr = h('div', { class: 'field-error bm-err', hidden: true, role: 'alert' });
+    // помилки — поруч із полем, якого вони стосуються
+    const cardErr = h('div', { class: 'field-error bm-err', hidden: true, role: 'alert' });
+    const driveErr = h('div', { class: 'field-error bm-err', hidden: true, role: 'alert' });
 
     const driveInput = h('input', {
       class: 'input bm-lg', type: 'text', id: 'bm-drive', autocomplete: 'off', spellcheck: 'false',
@@ -150,7 +160,15 @@ export function openBlankModal({ album = null, prices = {} } = {}) {
     paintGroupsBtn();
     // новий бланк — сповістити батьків цього садочка (на сайті, Telegram, push, email)
     const notifyInput = h('input', { type: 'checkbox', id: 'bm-notify', checked: true });
-    const notifyRow = editing ? null : h('label', { class: 'check bm-notify' }, notifyInput, h('span', null, t('blank.notify')));
+    const notifyText = h('span', null, t('blank.notify'));
+    const notifyRow = editing ? null : h('label', { class: 'check bm-notify' }, notifyInput, notifyText);
+    // у підписі — саме той садочок, батькам якого піде сповіщення
+    function paintNotify() {
+      if (!notifyRow) return;
+      notifyText.textContent = state.kindergarten ? t('blank.notifyKg', { kg: state.kindergarten }) : t('blank.notifyPick');
+      notifyInput.disabled = !state.kindergarten;
+    }
+    paintNotify();
     const submitErr = h('div', { class: 'field-error bm-err', hidden: true, role: 'alert' });
 
     const rangesBtn = h('button', { class: 'btn btn-outline', type: 'button' });
@@ -161,10 +179,11 @@ export function openBlankModal({ album = null, prices = {} } = {}) {
 
     main.append(
       h('div', { class: 'bm-card' }, typeCol, sizeCol, formatCol, bonusCol, kgCol),
+      cardErr,
       h('div', { class: 'bm-field' }, h('label', { class: 'bm-label', for: 'bm-title' }, t('blank.name')), titleInput, titleErr),
       h('div', { class: 'bm-two' },
         h('div', { class: 'bm-field' },
-          h('label', { class: 'bm-label', for: 'bm-drive' }, t('blank.drive')), driveInput,
+          h('label', { class: 'bm-label', for: 'bm-drive' }, t('blank.drive')), driveInput, driveErr,
           h('p', { class: 'bm-hint' }, t('blank.driveHint')),
           h('div', { class: 'bm-drive-row' }, driveBtn, driveStatus)),
         h('div', { class: 'bm-field' }, h('label', { class: 'bm-label', for: 'bm-deadline' }, t('blank.deadline')), deadlineInput,
@@ -487,20 +506,26 @@ export function openBlankModal({ album = null, prices = {} } = {}) {
 
     // ---------- збереження ----------
     submitBtn.addEventListener('click', async () => {
-      titleErr.hidden = true;
-      submitErr.hidden = true;
+      [titleErr, submitErr, cardErr, driveErr].forEach((x) => { x.hidden = true; });
       titleInput.classList.remove('is-invalid');
       driveInput.classList.remove('is-invalid');
+      kgCol.classList.remove('is-invalid');
+      const near = (el, input, text) => {
+        if (input) { input.classList.add('is-invalid'); input.focus(); }
+        showError(el, text);
+        el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      };
 
       const title = titleInput.value.replace(/\s+/g, ' ').trim();
-      if (!title) { titleInput.classList.add('is-invalid'); showError(submitErr, t('blank.errTitle')); titleInput.focus(); return; }
-      if (!state.types.length) { showError(submitErr, t('blank.errTypes')); return; }
-      if (!state.sizes.length) { showError(submitErr, t('blank.errSizes')); return; }
-      if (!state.formats.length) { showError(submitErr, t('blank.errFormats')); return; }
+      if (!state.types.length) { near(cardErr, null, t('blank.errTypes')); return; }
+      if (!state.sizes.length) { near(cardErr, null, t('blank.errSizes')); return; }
+      if (!state.formats.length) { near(cardErr, null, t('blank.errFormats')); return; }
+      if (!state.kindergarten) { kgCol.classList.add('is-invalid'); near(cardErr, null, t('blank.errKindergarten')); return; }
+      if (!title) { near(titleErr, titleInput, t('blank.errTitle')); return; }
       const raw = driveInput.value.trim();
-      if (!raw) { driveInput.classList.add('is-invalid'); showError(submitErr, t('blank.errDrive')); driveInput.focus(); return; }
+      if (!raw) { near(driveErr, driveInput, t('blank.errDrive')); return; }
       const folder = parseDriveFolderId(raw);
-      if (!folder) { driveInput.classList.add('is-invalid'); showError(submitErr, t('blank.errDriveBad')); driveInput.focus(); return; }
+      if (!folder) { near(driveErr, driveInput, t('blank.errDriveBad')); return; }
       const rangesErrObj = validateTypeRanges(state.ranges);
       if (rangesErrObj) { showError(submitErr, rangeErrorText(rangesErrObj)); return; }
 
@@ -539,9 +564,15 @@ export function openBlankModal({ album = null, prices = {} } = {}) {
       }
     });
 
+    // незбережені зміни: Esc, хрестик чи клік повз вікно спершу перепитують
+    const snapshot = () => JSON.stringify([titleInput.value, driveInput.value, deadlineInput.value, discountInput.checked,
+      state.types, state.sizes, state.formats, state.kindergarten, state.groupDeadlines,
+      state.ranges.map((r) => [r.from, r.to, r.type, r.group])]);
+    const initial = snapshot();
     const m = openModal({
       title: t(editing ? 'blank.titleEdit' : 'blank.titleCreate'),
       body: h('div', { class: 'bm' }, main, rangesScreen, groupsScreen), size: 'xl', className: 'bm-modal',
+      isDirty: () => !result && snapshot() !== initial,
       onClose: () => resolve(result)
     });
   });

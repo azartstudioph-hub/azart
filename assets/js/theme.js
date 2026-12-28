@@ -35,11 +35,17 @@ export function cycleMode() {
   return next;
 }
 
+let started = false;
 export function initTheme() {
   applyTheme();
+  if (started) return;
+  started = true;
   try {
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
       if (getMode() === 'system') applyTheme('system');
     });
   } catch (e) { /* старі браузери */ }
+  // Повернення кнопкою «Назад» (з LiqPay, сканера QR тощо) може показати збережену копію сторінки
+  // з вимкненою кнопкою чи чорним екраном камери (Safari на iPhone) — перечитуємо сторінку.
+  window.addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
 }

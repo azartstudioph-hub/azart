@@ -123,7 +123,8 @@ test('адмін: заголовок з іменем, копіювання но�
 
   await page.click('.ord-delete');
   await page.waitForSelector('.modal .btn-danger');
-  assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.textContent), 'Скасувати', 'випадковий Enter нічого не видалить');
+  // випадковий Enter нічого не видалить: фокус на «Скасувати»
+  await page.waitForFunction(() => document.activeElement && document.activeElement.textContent === 'Скасувати', null, { timeout: 3000 });
   await page.click('.modal .btn-danger');
   await page.waitForURL(/album-orders\.html/);
   assert.ok(!full(a1).some((x) => x.id === o.id));

@@ -2,7 +2,7 @@
 import { mountLayout } from '../layout.js';
 import { t } from '../i18n.js';
 import { h, icon, $ } from '../util.js';
-import { api } from '../api.js';
+import { cachedApi } from '../api.js';
 import { loadInto } from '../ui.js';
 import { formatMoney } from '../pricing.js';
 import { SIZES } from '../domain.js';
@@ -18,7 +18,9 @@ function pricesTable(p) {
     ['prices.rowReportage', 'reportage'],
     ['prices.rowPortrait', 'portret']
   ];
-  return h('div', { class: 'ptable-wrap' },
+  // на телефоні таблиця гортається вбік: колонка «Тип» закріплена, а підказка показує, що є ще колонки
+  return h('div', { class: 'ptable-outer' },
+    h('div', { class: 'ptable-wrap' },
     h('table', { class: 'ptable' },
       h('thead', null, h('tr', null,
         h('th', { scope: 'col' }, t('prices.colType')),
@@ -27,7 +29,8 @@ function pricesTable(p) {
       h('tbody', null, rows.map(([labelKey, key]) => h('tr', null,
         h('th', { scope: 'row', class: 'ptype' }, t(labelKey)),
         SIZES.map((s) => h('td', null, money(p[key + s.replace('x', 'X') + 'Print']))),
-        h('td', null, money(p[key + 'Digital'])))))));
+        h('td', null, money(p[key + 'Digital']))))))),
+    h('p', { class: 'ptable-hint' }, icon('arrowRight', 15), h('span', null, t('prices.scrollHint'))));
 }
 
 function discountCards(p) {
@@ -43,15 +46,18 @@ function discountCards(p) {
     h('div', { class: 'tier-text' }, tier.text))));
 }
 
-const app = $('#app');
-const box = h('div', { class: 'container prices-wrap' });
-app.append(box);
+// заголовок уже в розмітці сторінки; сюди — лише таблиця й знижки
+const box = $('#prices-data') || $('#app');
 
-loadInto(box, () => api('getPrices'), ({ prices: p }) => {
+loadInto(box, () => cachedApi('getPrices'), ({ prices: p }) => {
+  const session = Number(p.portretSessionPrice) > 0;
   box.append(
-    h('header', { class: 'prices-head' }, h('h1', null, t('prices.title')), h('p', null, t('prices.sub'))),
     pricesTable(p),
     h('div', { class: 'pnote' }, h('span', { class: 'pnote-ico' }, icon('monitor', 22)), h('p', null, t('prices.extra', { n: formatMoney(p.printAndDigitalExtra) }))),
+    // портретна зйомка: ціна за всю фотосесію (усі фото — однією сумою)
+    session ? h('div', { class: 'pnote' }, h('span', { class: 'pnote-ico' }, icon('camera', 22)),
+      h('div', null, h('b', null, t('prices.sessionTitle', { n: formatMoney(p.portretSessionPrice, { group: false }) })),
+        h('p', { class: 'muted' }, t('prices.sessionText')))) : null,
     h('section', { class: 'prices-disc' },
       h('h2', null, t('prices.discTitle')), h('p', { class: 'muted' }, t('prices.discSub')), discountCards(p)));
 });

@@ -100,9 +100,23 @@ test('створення бланка: перевірки, «Портрет» в
   await page.click('.adm-top-btn >> nth=1');
   await page.waitForSelector('.bm-card');
 
-  // порожня назва
+  // садочок за замовчуванням не обрано: обирається свідомо (сповіщення піде саме його батькам)
+  assert.equal(await page.locator('input[name=kindergarten]:checked').count(), 0);
+  assert.equal(await page.locator('#bm-notify').isDisabled(), true);
+  await page.click('.bm-bar .btn-primary');
+  assert.match(await page.locator('.bm-err:not([hidden])').first().textContent(), /садочок/);
+  await page.check('input[name=kindergarten][value="Сад 7"]');
+  assert.match(await page.locator('.bm-notify').textContent(), /«Сад 7»/);
+
+  // порожня назва — помилка біля поля назви
   await page.click('.bm-bar .btn-primary');
   assert.match(await page.locator('.bm-err:not([hidden])').first().textContent(), /назву/);
+  // Esc із незбереженими змінами — спершу питання
+  await page.fill('#bm-title', 'x');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.modal-title:has-text("Є незбережені зміни")');
+  await page.click('.modal .btn-ghost:has-text("Повернутися до змін")');
+  assert.equal(await page.locator('#bm-title').inputValue(), 'x');
 
   // взаємовиключність типів
   const chk = (v) => page.locator(`input[name=type][value="${v}"]`);
@@ -154,7 +168,7 @@ test('створення бланка: перевірки, «Портрет» в
   assert.deepEqual(saved.types, ['Репортаж', 'На фоні']);
   assert.equal(saved.driveFolderId, 'DEMO_FLAT');
   assert.equal(saved.deadline, '2030-05-20');
-  assert.equal(saved.kindergarten, 'Сад 1');
+  assert.equal(saved.kindergarten, 'Сад 7', 'обраний садочок');
   assert.equal(saved.discountEnabled, true);
   assert.deepEqual(saved.typeRanges.map((r) => [r.from, r.to, r.type]), [[1, 100, 'На фоні'], [101, 200, 'Репортаж']]);
   // нова картка першою (найновіші зверху)
@@ -163,6 +177,7 @@ test('створення бланка: перевірки, «Портрет» в
   // дублікат (регістр і пробіли не мають значення)
   await page.click('.adm-top-btn >> nth=1');
   await page.waitForSelector('.bm-card');
+  await page.check('input[name=kindergarten][value="Сад 7"]');
   await page.fill('#bm-title', 'ВЕСНЯНЕ  СВЯТО');
   await page.fill('#bm-drive', 'DEMO_FLAT');
   await page.click('.bm-bar .btn-primary');
@@ -197,6 +212,7 @@ test('діапазони з папки: типи за підпапками, гр
     await page.waitForSelector('.bm-card');
     const chk = (v) => page.locator(`input[name=type][value="${v}"]`);
     await chk('На фоні').uncheck();          // лишаємо тільки «Репортаж» — «Фон» має увімкнутися сам
+    await page.check('input[name=kindergarten][value="Сад 7"]');
     await page.fill('#bm-title', 'Свято з папки');
     await page.fill('#bm-drive', 'DEMO_GROUPS');
 

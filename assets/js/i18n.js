@@ -1,10 +1,11 @@
 // Переклади UK/EN. Ключі — у lang/uk.js та lang/en.js.
+// Українська завантажується завжди (основна й запасна для відсутніх ключів), англійська — лише якщо її обрано:
+// так кожна сторінка не тягне обидві мови.
 import uk from './lang/uk.js';
-import en from './lang/en.js';
 import { CONFIG } from './config.js';
 import { store } from './util.js';
 
-const DICTS = { uk, en };
+const DICTS = { uk, en: null };
 const KEY = 'azart_lang';
 
 let lang = (() => {
@@ -12,6 +13,9 @@ let lang = (() => {
   if (saved === 'uk' || saved === 'en') return saved;
   return CONFIG.DEFAULT_LANG === 'en' ? 'en' : 'uk';
 })();
+if (lang === 'en') {
+  try { DICTS.en = (await import('./lang/en.js')).default; } catch (e) { lang = 'uk'; }
+}
 document.documentElement.lang = lang;
 
 export const getLang = () => lang;
@@ -24,7 +28,7 @@ export function setLang(next) {
 
 /** t('key', {n: 5}) — підстановка {n}. Якщо ключа немає, повертає український текст або сам ключ. */
 export function t(key, vars) {
-  let s = DICTS[lang][key];
+  let s = DICTS[lang] ? DICTS[lang][key] : undefined;
   if (s === undefined) s = DICTS.uk[key];
   if (s === undefined) s = key;
   if (vars) s = s.replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? vars[k] : m));
@@ -33,7 +37,7 @@ export function t(key, vars) {
 
 /** Переклад значень, що зберігаються в базі українською (типи, формати, статуси). */
 export function tv(value) {
-  if (lang === 'uk' || !value) return value;
+  if (lang === 'uk' || !value || !DICTS.en) return value;
   const s = DICTS.en['v.' + value];
   return s === undefined ? value : s;
 }
