@@ -506,13 +506,15 @@ function withPaid_(summary, o) {
   var st = payState_(o);
   summary.paid = st.paid;
   summary.paidAmount = st.paidAmount;
+  summary.received = st.received;
   summary.due = st.due;
   summary.dueMethod = st.dueMethod;
   summary.payMethod = o.payMethod || '';
   summary.editedAt = o.editedAt || '';
-  // видача: отримано готівку (сума; від'ємна — повернуто різницю) і «видано»
+  // видача: отримано готівку (разом і кожна відмітка окремо; від'ємна — повернуто різницю) і «видано»
   summary.cashAt = o.cashAt || '';
-  summary.cashAmount = Number(o.cashAmount) || 0;
+  summary.cashAmount = cashSum_(o);
+  summary.cashLog = cashLog_(o);
   summary.issuedAt = o.issuedAt || '';
   summary.settle = settleOf_(o);
   return summary;
@@ -520,18 +522,18 @@ function withPaid_(summary, o) {
 
 /**
  * Що лишилось розрахувати під час видачі: > 0 — зібрати готівкою, < 0 — повернути клієнту, 0 — розраховано.
- * Ураховує оплату карткою, доплату/повернення після змін і вже відмічену готівку.
+ * Ураховує оплату карткою, уже відмічену готівку й зміни замовлення після оплати.
  */
 function settleOf_(o) {
-  if (o.cashAt) return 0;
-  var st = payState_(o);
-  if (o.payStatus === 'paid') return st.due;           // доплата (> 0) або повернення (< 0)
-  return Number(o.totalPrice) || 0;                    // не оплачено карткою — усе готівкою
+  return wasPaid_(o) ? dueOf_(o) : money2_(o.totalPrice);
 }
 
-/** Чи може клієнт змінити замовлення: поки його група приймає замовлення (адміністратор — завжди). */
-function canEditOrder_(album, admin, groupName) {
-  return !!album && (admin || isOpenFor_(album, groupName));
+/**
+ * Чи може клієнт змінити замовлення: поки його група приймає замовлення й фото ще не видано
+ * (адміністратор — завжди).
+ */
+function canEditOrder_(album, admin, order) {
+  return !!album && (admin || (!order.issuedAt && isOpenFor_(album, order.groupName)));
 }
 
 function itemOut_(i) {
@@ -683,7 +685,7 @@ function apiGetOrder_(req) {
     summary.shareKey = order.secret;     // для QR-коду замовлення: посилання, що відкриває його на іншому пристрої
     summary.payments = arch ? { card: false, test: false } : paymentsInfo_(order);
     summary.photosLink = arch ? arch.photosLink : orderPhotosLink_(order.id);
-    summary.canEdit = !arch && canEditOrder_(album, admin, order.groupName);
+    summary.canEdit = !arch && canEditOrder_(album, admin, order);
   }
   if (arch) summary.archived = true;
   return {
@@ -960,7 +962,8 @@ function apiUpdateOrder_(req) {
     if (!owner && !admin) fail_('FORBIDDEN', 'Немає доступу до цього замовлення');
     var album = findAlbum_(order.albumId);
     if (!album) fail_('NOT_FOUND', 'Бланк не знайдено');
-    if (!canEditOrder_(album, admin, order.groupName)) fail_('CLOSED', 'Прийом замовлень за цим бланком завершено — змінити замовлення вже не можна');
+    if (!admin && order.issuedAt) fail_('CLOSED', 'Фото за цим замовленням уже видано — змінити його не можна. Напишіть фотографу.');
+    if (!canEditOrder_(album, admin, order)) fail_('CLOSED', 'Прийом замовлень за цим бланком завершено — змінити замовлення вже не можна');
 
     // група та сама: фото обирали з її папки
     var data = {};
@@ -1015,7 +1018,7 @@ function apiUpdateOrder_(req) {
     var result = {
       id: order.id, totalPrice: calc.total, totalPhotos: calc.totalPhotos, prevTotal: prevTotal,
       gift: calc.gift, percent: calc.percent, fullSession: calc.fullSession, editedAt: order.editedAt,
-      method: order.payMethod || '', paid: st.paid, paidAmount: st.paidAmount, due: st.due, dueMethod: st.dueMethod,
+      method: order.payMethod || '', paid: st.paid, paidAmount: st.paidAmount, received: st.received, due: st.due, dueMethod: st.dueMethod,
       payments: paymentsInfo_(order)
     };
     if (reqId) cache.put('ru:' + reqId, JSON.stringify(result), AZART.IDEMPOTENCY_TTL_SEC);

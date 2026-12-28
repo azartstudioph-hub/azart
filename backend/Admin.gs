@@ -47,7 +47,7 @@ function albumStats_(a, orders, users) {
     st.count++;
     st.sum += Number(o.totalPrice) || 0;
     st.card += paidSum_(o);
-    if (o.cashAt) st.cash += Number(o.cashAmount) || 0;
+    st.cash += cashSum_(o);
     var left = settleOf_(o);
     if (left > 0) st.toCollect += left; else if (left < 0) st.toRefund += -left;
     if (o.issuedAt) st.issued++;
@@ -491,37 +491,51 @@ function apiAdminEvents_(req) {
 // ---------------------------------------------------------------
 
 /**
- * { id, cash: true|false, issued: true|false } — відмітки під час видачі фото.
- * cash: true — записує, скільки саме отримано (або повернуто — від'ємна сума), за станом на цю мить.
+ * { id, cash: true|false, amount, issued: true|false } — відмітки під час видачі фото.
+ * Повертає { order, changed }: changed — клієнт щойно змінив замовлення, сума вже інша й відмітку не записано.
  */
 function apiAdminOrderMark_(req) {
   var id = String(req.id || '');
   return withLock_(function () {
     var o = findOrderRow_(id);
     var archived = false;
+    var marked = false;
     if (!o) {
       // бланк в архіві — відмітка йде туди
       var done = null;
-      archiveUpdateOrder_(id, function (x) { applyMark_(x, req); done = x; return true; });
+      archiveUpdateOrder_(id, function (x) { marked = applyMark_(x, req); done = x; return marked; });
       if (!done) fail_('NOT_FOUND', 'Замовлення не знайдено');
       o = done; archived = true;
     } else {
-      applyMark_(o, req);
-      writeRow_(SHEETS.ORDERS, o);
+      marked = applyMark_(o, req);
+      if (marked) writeRow_(SHEETS.ORDERS, o);
     }
     var s = withPaid_({ id: o.id }, o);
     s.archived = archived;
-    return { order: s };
+    return { order: s, changed: !marked };
   });
 }
 
+/**
+ * cash: true — отримано (або повернуто) усю різницю, що лишилась; false — скасувати останню відмітку.
+ * amount — сума з кнопки, яку бачив фотограф. Якщо клієнт щойно змінив замовлення й вона вже інша —
+ * нічого не записуємо: сторінка покаже нову суму.
+ */
 function applyMark_(o, req) {
   if (typeof req.cash === 'boolean') {
+    var log = cashLog_(o);
     if (req.cash) {
-      if (!o.cashAt) { o.cashAmount = settleOf_(o); o.cashAt = iso_(); }
-    } else { o.cashAt = ''; o.cashAmount = 0; }
+      var left = settleOf_(o);
+      if (req.amount !== undefined && money2_(req.amount) !== left) return false;
+      if (left) log.push({ at: iso_(), amount: left });
+    } else log.pop();
+    o.cashLog = log;
+    o.cashAt = log.length ? log[log.length - 1].at : '';
+    o.cashAmount = money2_(log.reduce(function (s, c) { return s + c.amount; }, 0));
+    if (dueOf_(o) <= 0) o.dueMethod = '';
   }
   if (typeof req.issued === 'boolean') o.issuedAt = req.issued ? (o.issuedAt || iso_()) : '';
+  return true;
 }
 
 // ---------------------------------------------------------------
@@ -582,10 +596,10 @@ function buildReport_(from, to) {
       if (t && t.done && inRange(t.paidAt)) { r.card.count++; r.card.sum += Number(t.amount) || 0; }
     });
     if (!(Array.isArray(o.payAttempts) && o.payAttempts.length) && o.payStatus === 'paid' && inRange(o.paidAt)) { r.card.count++; r.card.sum += paidSum_(o); }
-    if (inRange(o.cashAt)) {
-      var c = Number(o.cashAmount) || 0;
-      if (c >= 0) { r.cash.count++; r.cash.sum += c; } else r.cash.refunds += -c;
-    }
+    cashLog_(o).forEach(function (c) {
+      if (!inRange(c.at)) return;
+      if (c.amount >= 0) { r.cash.count++; r.cash.sum += c.amount; } else r.cash.refunds += -c.amount;
+    });
     if (inRange(o.issuedAt)) r.issued++;
   });
   allUsers_().forEach(function (u) { if (inRange(u.createdAt)) r.users++; });

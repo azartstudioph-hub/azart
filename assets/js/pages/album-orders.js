@@ -41,8 +41,11 @@ const hasDigital = (o) => (o.items || []).some((i) => DIGITAL.test(i.photoFormat
 function adminCard(o, onChange) {
   const pay = o.paid ? h('span', { class: 'paid-badge' }, icon('checkBold', 15), h('span', null, t('pay.paid')))
     : o.payMethod === 'cash' ? h('span', { class: 'acc-order-tag' }, icon('cash', 13), h('span', null, t('acc.ordersCash')))
-      : h('span', { class: 'acc-order-tag is-muted' }, t('aorders.payNone'));
-  return h('article', { class: 'aord-card aord-card-admin' },
+      // готівку вже отримано — спосіб оплати видно з відмітки нижче
+      : o.cashAt ? null : h('span', { class: 'acc-order-tag is-muted' }, t('aorders.payNone'));
+  // після відмітки картка перемальовується вся: «Доплата …» зникає разом із кнопкою
+  const again = () => { card.replaceWith(adminCard(o, onChange)); if (onChange) onChange(); };
+  const card = h('article', { class: 'aord-card aord-card-admin' },
     h('div', { class: 'aord-who' },
       h('span', { class: 'aord-ava', 'aria-hidden': 'true' }, initials(o.clientName)),
       h('div', { class: 'aord-who-main' },
@@ -58,8 +61,9 @@ function adminCard(o, onChange) {
       pay,
       o.due > 0 ? h('span', { class: 'due-tag is-extra' }, t(o.dueMethod === 'cash' ? 'print.extraCash' : 'print.extra', { sum: money(o.due) })) : null,
       o.due < 0 ? h('span', { class: 'due-tag is-refund' }, t('print.refund', { sum: money(-o.due) })) : null),
-    markButtons(o, { compact: true, onChange }),
+    markButtons(o, { compact: true, onChange: again }),
     h('a', { class: 'btn btn-primary btn-block aord-open', href: buildUrl('order.html', { id: o.id }) }, t('aorders.open')));
+  return card;
 }
 
 function orderCard(o, admin) {
@@ -141,8 +145,8 @@ loadInto(box, load, ({ album, orders, admin }) => {
   // фільтри (адміністратор): неоплачені, з доплатою, повернути, з електронними, з коментарем, не видані
   const FILTERS = [
     ['all', 'aorders.fAll', () => true],
-    ['unpaid', 'aorders.fUnpaid', (o) => settleOf(o) > 0 && !(o.paidAmount > 0)],
-    ['extra', 'aorders.fExtra', (o) => o.due > 0 && !o.cashAt],
+    ['unpaid', 'aorders.fUnpaid', (o) => settleOf(o) > 0 && !(o.paidAmount > 0) && !o.cashAt],
+    ['extra', 'aorders.fExtra', (o) => o.due > 0],
     ['refund', 'aorders.fRefund', (o) => settleOf(o) < 0],
     ['digital', 'aorders.fDigital', hasDigital],
     ['comment', 'aorders.fComment', (o) => !!String(o.comment || '').trim()],

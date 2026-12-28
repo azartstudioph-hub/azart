@@ -31,7 +31,8 @@ function payButton(o) {
 
 export function orderRow(o, { admin = false, owner = '', onChange } = {}) {
   const where = [kindergartenLabel(o.kindergarten), o.groupName].filter(Boolean).join(' · ');
-  return h('article', { class: 'acc-order' + (o.archived ? ' is-archived' : '') },
+  const again = () => { row.replaceWith(orderRow(o, { admin, owner, onChange })); if (onChange) onChange(o); };
+  const row = h('article', { class: 'acc-order' + (o.archived ? ' is-archived' : '') },
     h('div', { class: 'acc-order-main' },
       h('b', null, o.albumTitle || t('acc.ordersNoAlbum')),
       h('span', null, [fmtDateShort(o.createdAt), where].filter(Boolean).join(' · ')),
@@ -41,6 +42,7 @@ export function orderRow(o, { admin = false, owner = '', onChange } = {}) {
       h('b', null, money(o.totalPrice)),
       o.paid ? h('span', { class: 'paid-badge' }, icon('checkBold', 13), h('span', null, t('pay.paid')))
         // обрана готівка — видно і батькам, і фотографу
+        : !admin && o.cashAmount > 0 ? h('span', { class: 'acc-order-tag' }, icon('cash', 13), h('span', null, t('acc.ordersCashGot', { sum: money(o.cashAmount) })))
         : o.payMethod === 'cash' && !(o.paidAmount > 0) ? h('span', { class: 'acc-order-tag' }, icon('cash', 13), h('span', null, t(admin ? 'acc.ordersCash' : 'acc.ordersCashMine'))) : null,
       // змінене після оплати: доплата чи повернення різниці
       o.due > 0 ? h('span', { class: 'due-tag is-extra' }, t(o.dueMethod === 'cash' ? 'print.extraCash' : 'print.extra', { sum: money(o.due) })) : null,
@@ -48,10 +50,11 @@ export function orderRow(o, { admin = false, owner = '', onChange } = {}) {
       o.archived ? h('span', { class: 'acc-order-tag' }, t('acc.ordersArchived')) : null,
       admin && o.byPhone ? h('span', { class: 'acc-order-tag is-warn', title: t('cl.byPhoneHint') }, t('cl.byPhone')) : null),
     // фотограф у картці клієнта: відмітки видачі прямо в списку
-    admin && !o.archived ? markButtons(o, { compact: true, onChange }) : null,
+    admin && !o.archived ? markButtons(o, { compact: true, onChange: again }) : null,
     h('div', { class: 'acc-order-acts' },
       !admin && o.canPay && o.key ? payButton(o) : null,
       !admin && o.editLink ? h('a', { class: 'btn btn-ghost btn-sm acc-order-edit', href: o.editLink }, icon('edit', 15), h('span', null, t('acc.ordersEdit'))) : null,
       o.photosLink ? h('a', { class: 'btn btn-outline btn-sm', href: o.photosLink }, icon('image', 16), h('span', null, t('acc.ordersPhotos'))) : null,
       h('a', { class: 'btn btn-primary btn-sm', href: o.link }, h('span', null, t('acc.ordersOpen')))));
+  return row;
 }
