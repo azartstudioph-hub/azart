@@ -18,7 +18,7 @@ async function pickPhotos(page, n) {
   await page.waitForSelector('.gtile');
   for (let i = 0; i < n; i++) await page.locator('.gsel-btn:not(.is-on)').first().click();
   await page.click('#confirm');
-  await page.waitForSelector('.rrow');
+  await page.waitForSelector('.rrow, .rempty-pick');
 }
 /** Заповнити розмір і формат у рядках (те, що доступне). */
 async function fillRows(page) {
@@ -68,12 +68,12 @@ test('перезавантаження одразу після введення:
   await page.waitForSelector('.gtile');
   assert.equal(await page.locator('#n').textContent(), '2', 'вибір у галереї зберігся');
   await page.click('#confirm');
-  await page.waitForSelector('.rrow');
+  await page.waitForSelector('.rrow, .rempty-pick');
   await fillRows(page);
   await page.locator('.rrow').first().locator('select[data-field="count"]').selectOption('3');
   await fillCustomer(page, 'Чернетка Ціла');
   await page.reload();                                         // одразу після останнього символу
-  await page.waitForSelector('.rrow');
+  await page.waitForSelector('.rrow, .rempty-pick');
   assert.equal(await page.inputValue('#customerName'), 'Чернетка Ціла');
   assert.equal(await page.inputValue('#customerPhone'), '050 123 45 67');
   assert.equal(await page.inputValue('#orderComment'), 'матовий папір');
@@ -92,14 +92,14 @@ test('раптово закрили браузер і повернулися з�
   await ageDraft(ctx, 5 * 3600 * 1000);                        // минуло 5 годин
   const p2 = await ctx.newPage();
   await p2.goto(`${app.url}/form.html?${q()}`);
-  await p2.waitForSelector('.rrow');
+  await p2.waitForSelector('.rrow, .rempty-pick');
   assert.equal(await p2.inputValue('#customerName'), 'Повернулась Пізніше');
   assert.match(await p2.locator('.rrow-name').first().textContent(), /\.JPG/i);
   await p2.close();
   await ageDraft(ctx, 8 * 24 * 3600 * 1000);                   // минуло 8 днів — чернетка прострочена
   const p3 = await ctx.newPage();
   await p3.goto(`${app.url}/form.html?${q()}`);
-  await p3.waitForSelector('.rrow');
+  await p3.waitForSelector('.rrow, .rempty-pick');
   assert.equal(await p3.inputValue('#customerName'), '');
 });
 
@@ -135,7 +135,7 @@ test('перезавантаження під час відправки: дру�
 
   // знову на форму (наприклад, «Назад»): форма порожня, а зверху — нагадування з посиланням
   await page.goto(`${app.url}/form.html?${q()}`);
-  await page.waitForSelector('.rrow');
+  await page.waitForSelector('.rrow, .rempty-pick');
   assert.equal(await page.inputValue('#customerName'), '');
   const note = page.locator('.frecent');
   assert.match(await note.textContent(), /Ви вже оформили замовлення в цій групі сьогодні о \d\d:\d\d/);
@@ -170,7 +170,7 @@ test('звичайне оформлення: після успіху перез�
   await page.waitForSelector('.osuccess');
   assert.equal(count('Звичайне Оформлення'), 1);
   await page.reload();
-  await page.waitForSelector('.rrow');
+  await page.waitForSelector('.rrow, .rempty-pick');
   await page.waitForTimeout(500);
   assert.equal(await page.locator('.osuccess').count(), 0);
   assert.equal(await page.inputValue('#customerName'), '');

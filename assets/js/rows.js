@@ -12,13 +12,13 @@ const COUNT_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 
 /**
  * createRowsEditor({ onField(rowId, field, value, applyToAll), onRemove(rowId), onCopy(rowId),
- *                    onOpenPhoto(rowId), onDeleteAll(), onHowTo(), onFullSession(bool) })
+ *                    onOpenPhoto(rowId), onDeleteAll(), onHowTo(), onFullSession(bool), onPick() })
  * → { el, setData(payload) }
  *
  * payload: { items, types, sizes, formats, showTypeDropdown, hidePrices, session: {available, on, price},
- *            hasPhotos, highlightIds, howToKey }
+ *            hasPhotos, highlightIds, howToKey, emptyState }
  * item:    { id, rowNumber, photoNumber, photoThumbnail, photoId, count, photoSize, photoFormat, photoType,
- *            price, disableCount, disableSize, typeLocked, sizeError, formatError, typeError, photoError }
+ *            price, priceReady, disableCount, disableSize, typeLocked, sizeError, formatError, typeError, photoError }
  */
 export function createRowsEditor(handlers) {
   let payload = { items: [], types: [], sizes: [], formats: [], showTypeDropdown: true, hidePrices: false, session: null, hasPhotos: false, highlightIds: [], howToKey: 'form.howTo' };
@@ -120,7 +120,8 @@ export function createRowsEditor(handlers) {
       h('div', { class: 'rrow-fields' }, fields),
       h('div', { class: 'rrow-meta' },
         h('span', { class: 'rrow-name', title: item.photoNumber || '' }, item.photoNumber || '—'),
-        p.hidePrices ? null : h('span', { class: 'rrow-price' }, `${formatMoney(item.price)} ${t('common.currency')}`),
+        p.hidePrices ? null : h('span', { class: 'rrow-price' + (item.priceReady === false ? ' is-empty' : '') },
+          item.priceReady === false ? '—' : `${formatMoney(item.price)} ${t('common.currency')}`),
         item.photoError ? h('span', { class: 'rrow-err' }, t('form.rowNeedPhoto')) : null),
       h('div', { class: 'rrow-actions' },
         h('button', { class: 'rib', type: 'button', dataset: { act: 'copy', rowId: item.id }, title: t('form.copy'), 'aria-label': t('form.copy') }, icon('copy', 18)),
@@ -152,7 +153,16 @@ export function createRowsEditor(handlers) {
     sessionNote.hidden = !showNote;
     if (showNote) sessionNote.lastChild.innerHTML = t('form.sessionNote', { price: formatMoney(s.price) });
 
-    if (!p.items.length) {
+    if (p.emptyState) {
+      // фото ще не обрано: зрозуміла підказка замість порожньої картки «Немає фото · 0 грн»
+      const pick = h('button', { class: 'btn btn-primary', type: 'button' }, icon('image', 18), h('span', null, t('form.pickPhotos')));
+      pick.addEventListener('click', () => handlers.onPick && handlers.onPick());
+      list.append(h('div', { class: 'rempty rempty-pick' },
+        h('span', { class: 'rempty-ico' }, icon('image', 28)),
+        h('b', null, t('form.emptyTitle')),
+        h('p', null, t('form.emptyText')),
+        pick));
+    } else if (!p.items.length) {
       list.append(h('div', { class: 'rempty' }, t('form.empty')));
     } else {
       const frag = document.createDocumentFragment();

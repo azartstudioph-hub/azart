@@ -127,11 +127,11 @@ test('налаштування: вкладки; фільтр типів; при�
   await page.goto(`${app.url}/settings.html`);
   await page.waitForSelector('.stg-tab.is-active');
   assert.match(await page.locator('.stg-tab.is-active').textContent(), /Сповіщення/);
-  const blankRow = page.locator('.ntf-type', { hasText: 'Нові бланки' });
+  const blankRow = page.locator('.ntf-type', { hasText: 'Нові свята' });
   await blankRow.waitFor();
   await blankRow.locator('.ntf-switch').click();
   await page.waitForFunction(() => {
-    const sw = [...document.querySelectorAll('.ntf-type')].find((x) => x.textContent.includes('Нові бланки')).querySelector('.ntf-switch');
+    const sw = [...document.querySelectorAll('.ntf-type')].find((x) => x.textContent.includes('Нові свята')).querySelector('.ntf-switch');
     return !sw.disabled && !sw.checked;
   });
   assert.deepEqual(app.gas.post({ action: 'notifSettings', utoken: s.token }).data.settings.types.off, ['blank']);
@@ -139,7 +139,8 @@ test('налаштування: вкладки; фільтр типів; при�
   // приховати замовлення
   await page.click('.stg-tab:has-text("Конфіденційність")');
   await page.waitForURL(/#privacy$/);
-  const sw = page.locator('.ntf-type .ntf-switch');
+  // саме перемикач конфіденційності (панель сповіщень могла ще не зникнути)
+  const sw = page.getByRole('switch', { name: 'Приховати мої замовлення' });
   assert.equal(await sw.isChecked(), false, 'за замовчуванням вимкнено');
   await sw.click();
   await page.locator('text=Увімкнено: замовлення бачите лише ви й фотограф').waitFor();
@@ -185,11 +186,11 @@ test('адміністратор: «Сповіщення» — групі, іс�
 
   // типи: вимкнути нові бланки для всіх
   await page.click('.anf-tabs .stg-tab:has-text("Типи")');
-  const row = page.locator('.anf-types .ntf-type', { hasText: 'Нові бланки' });
+  const row = page.locator('.anf-types .ntf-type', { hasText: 'Нові свята' });
   await row.waitFor();
   await row.locator('.ntf-switch').click();
   await page.waitForFunction(() => {
-    const r = [...document.querySelectorAll('.anf-types .ntf-type')].find((x) => x.textContent.includes('Нові бланки'));
+    const r = [...document.querySelectorAll('.anf-types .ntf-type')].find((x) => x.textContent.includes('Нові свята'));
     return r && !r.querySelector('.ntf-switch').checked && !r.querySelector('.ntf-switch').disabled;
   });
   assert.deepEqual(app.gas.post({ action: 'adminNotifyConfig', token: app.seeded.token }).data.config.off, ['blank']);

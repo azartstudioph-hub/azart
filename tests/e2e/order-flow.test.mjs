@@ -25,7 +25,7 @@ test('галерея → форма → відправка: ціни, подар
   assert.equal(await page.locator('#n').textContent(), '3');
   await page.click('#confirm');
   await page.waitForURL(/form\.html/);
-  await page.waitForSelector('.rrow');
+  await page.waitForSelector('.rrow, .rempty-pick');
 
   // три картки; тип визначено автоматично за діапазоном і заблоковано
   assert.equal(await page.locator('.rrow').count(), 3);
@@ -98,12 +98,12 @@ test('чернетка переживає перезавантаження; ви
   await page.locator('.gsel-btn').nth(0).click();
   await page.locator('.gsel-btn').nth(1).click();
   await page.click('#confirm');
-  await page.waitForSelector('.rrow');
+  await page.waitForSelector('.rrow, .rempty-pick');
   await page.fill('#customerName', 'Чернетка Тест');
   await page.locator('.rrow').first().locator('select[data-field="format"]').selectOption('Електронні');
   await page.waitForTimeout(400);
   await page.reload();
-  await page.waitForSelector('.rrow');
+  await page.waitForSelector('.rrow, .rempty-pick');
   assert.equal(await page.inputValue('#customerName'), 'Чернетка Тест');
   assert.equal(await page.locator('.rrow').count(), 2);
   assert.equal(await page.locator('.rrow').first().locator('select[data-field="format"]').inputValue(), 'Електронні');
@@ -118,13 +118,14 @@ test('чернетка переживає перезавантаження; ви
   await page.waitForSelector('.gtile');
   assert.equal(await page.locator('#n').textContent(), '1');
 
-  // «Скинути вибір» і повернення — рядків немає, дані клієнта на місці
+  // «Скинути вибір» (з можливістю повернути) і повернення — фото немає: підказка «Обрати фото», дані клієнта на місці
   await page.click('#reset');
+  await page.waitForSelector('.toast-action');
   await page.click('#back');
-  await page.waitForSelector('.rrow');
-  assert.equal(await page.locator('.rrow').count(), 1);
+  await page.waitForSelector('.rempty-pick');
+  assert.equal(await page.locator('.rrow').count(), 0);
   assert.equal(await page.inputValue('#customerName'), 'Чернетка Тест');
-  assert.equal(await page.locator('.rrow-badge + .rrow-thumb .rrow-nophoto').count(), 1);
+  assert.match(await page.locator('.rempty-pick').textContent(), /Фото ще не обрано/);
 });
 
 test('портретний бланк: «Вся фотосесія» фіксує суму й ховає ціни', async () => {
@@ -135,7 +136,7 @@ test('портретний бланк: «Вся фотосесія» фіксу�
   await page.locator('.gsel-btn').nth(0).click();
   await page.locator('.gsel-btn').nth(1).click();
   await page.click('#confirm');
-  await page.waitForSelector('.rrow');
+  await page.waitForSelector('.rrow, .rempty-pick');
   assert.equal(await page.locator('select[data-field="type"]').count(), 0, 'у портретному бланку немає вибору типу');
   await page.check('#sameFormatToggle');
   await page.locator('.rrow').first().locator('select[data-field="format"]').selectOption('Електронні');

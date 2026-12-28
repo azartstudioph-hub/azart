@@ -132,7 +132,9 @@ SCHEMAS[SHEETS.USERS] = [
   // сповіщення: чат Telegram, одноразовий код прив'язки, листи ('off' — вимкнено)
   ['tgChatId', 's'], ['tgName', 's'], ['tgCode', 's'], ['tgCodeExp', 'n'], ['emailNotify', 's'],
   // вимкнені типи сповіщень (через кому); приховати свої замовлення від інших батьків
-  ['notifyOff', 's'], ['hideOrders', 'b']
+  ['notifyOff', 's'], ['hideOrders', 'b'],
+  // ще діти в інших групах чи садочках: [{ kindergarten, groupName }] (перша дитина — kindergarten/groupName вище)
+  ['children', 'j']
 ];
 // Власні повідомлення адміністратора (історія розсилок); audience — кому: { kind, kindergarten, group, userId, name }
 SCHEMAS[SHEETS.BROADCASTS] = [

@@ -71,7 +71,8 @@ test('кабінет: QR-код клієнта, перегляд на весь �
     return kids;
   });
   assert.equal(order_[0], 'acc-cab-head');
-  assert.equal(order_[1], 'acc-qr');
+  assert.equal(order_[1], 'acc-box acc-orders', 'замовлення — одразу під привітанням');
+  assert.equal(order_[2], 'acc-qr');
   // історія замовлень
   await page.waitForSelector('.acc-order');
   assert.equal(await page.locator('.acc-order').count(), 1);
@@ -163,7 +164,7 @@ test('бланки: компактний QR на кожній картці; QR �
   await page.locator('.bcard', { hasText: 'Новорічне свято' }).locator('.bcard-qr').click();
   await page.waitForSelector('.qr-ov.is-open');
   assert.equal(await page.locator('.qr-ov-title').textContent(), 'Новорічне свято');
-  assert.match(await page.locator('.qr-ov-sub').textContent(), /Сад 7/);
+  assert.match(await page.locator('.qr-ov-sub').textContent(), /Садочок 7/);
   await page.keyboard.press('Escape');
   await page.context().close();
 

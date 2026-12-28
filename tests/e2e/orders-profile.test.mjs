@@ -24,7 +24,9 @@ test('гість: на «Замовленнях» — пропозиція за�
   const page = await newPage(browser);
   await page.goto(`${app.url}/orders.html`);
   await page.waitForSelector('.ord-promo');
-  assert.equal(await page.locator('.ocard-row').count(), 0, 'без входу садочки не пропонуються');
+  // можна й без реєстрації: окремий блок із садочками
+  assert.equal(await page.locator('.ord-guest .ocard-row').count(), 2, 'без входу — «Продовжити без реєстрації»');
+  assert.match(await page.locator('.ord-guest .ocard-row').first().getAttribute('href'), /^blanks\.html\?sad=/);
   await page.click('.ord-promo a:has-text("Зареєструватися")');
   await page.waitForSelector('select[name=group]');
   assert.match(page.url(), /login\.html\?next=orders\.html#register/);

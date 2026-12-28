@@ -205,9 +205,12 @@ function notifyNewAlbum_(album) {
   if (!album || !isOpen_(album)) return 0;
   var by = {};
   allUsers_().forEach(function (u) {
-    if (u.kindergarten !== album.kindergarten) return;
-    var d = userDeadline_(album, u);
-    if (!dateOpen_(d)) return;                         // у групи цього користувача прийом уже завершено
+    // діти в цьому садочку (їх може бути кілька в різних групах): найближча ще відкрита дата
+    var dates = userKids_(u).filter(function (k) { return k.kindergarten === album.kindergarten; })
+      .map(function (k) { return userDeadline_(album, k); })
+      .filter(function (d) { return dateOpen_(d); }).sort();
+    if (!dates.length) return;                         // у груп дітей прийом уже завершено (або дітей тут немає)
+    var d = dates[0];
     (by[d] = by[d] || []).push(u);
   });
   var sent = 0;
@@ -215,7 +218,7 @@ function notifyNewAlbum_(album) {
     var body = 'Відкрито прийом замовлень для ' + kgLabel_(album.kindergarten) + '.';
     if (d) body += ' Замовлення приймаються до ' + dateUk_(d) + '.';
     sent += notifyUsers_(by[d], {
-      type: 'blank', pref: 'blank', title: 'Новий бланк: ' + album.title, body: body,
+      type: 'blank', pref: 'blank', title: 'Нове свято: ' + album.title, body: body,
       link: 'orders.html', key: 'new:' + album.id
     });
   });
@@ -240,16 +243,31 @@ function userDeadline_(album, user) {
   return String(album.deadline || '').slice(0, 10);
 }
 
-/** Хто вже замовив у бланку (акаунт або телефон) — тим не нагадуємо. */
+/**
+ * Хто вже замовив у бланку (акаунт або телефон) — тим не нагадуємо.
+ * ordered(u, n): n — номер групи дитини; замовлення в іншій групі (для іншої дитини) не рахується.
+ * Без номера (n = 0) — будь-яке замовлення в бланку.
+ */
 function orderedIn_(albumId, orders) {
   var ordered = {};
+  var mark = function (key, n) { (ordered[key] = ordered[key] || {})[n] = true; };
   orders.forEach(function (o) {
     if (o.albumId !== albumId) return;
-    if (o.userId) ordered['u:' + o.userId] = true;
+    var n = groupNo_(o.groupName);
+    if (o.userId) mark('u:' + o.userId, n);
     var p = normPhone_(o.phone);
-    if (p) ordered['p:' + p] = true;
+    if (p) mark('p:' + p, n);
   });
-  return function (u) { return !!(ordered['u:' + u.id] || (u.phone && ordered['p:' + u.phone])); };
+  var hit = function (set, n) { return !!set && (!n || set[n] === true || set[0] === true); };
+  return function (u, n) {
+    n = Number(n) || 0;
+    return hit(ordered['u:' + u.id], n) || (!!u.phone && hit(ordered['p:' + u.phone], n));
+  };
+}
+
+/** Чи є в користувача дитина в цьому садочку й групі (номер). */
+function hasKidIn_(u, kindergarten, n) {
+  return userKids_(u).some(function (k) { return k.kindergarten === kindergarten && String(k.groupName) === String(n); });
 }
 
 /**
@@ -269,7 +287,7 @@ function notifyGroupDeadlines_(album, before) {
   changed.forEach(function (g) {
     var n = groupNo_(g.group);
     var to = users.filter(function (u) {
-      return u.kindergarten === album.kindergarten && String(u.groupName) === String(n) && !ordered(u);
+      return hasKidIn_(u, album.kindergarten, n) && !ordered(u, n);
     });
     sent += notifyUsers_(to, {
       type: 'blank', pref: 'blank', title: 'Прийом замовлень: ' + album.title,
@@ -324,9 +342,14 @@ function deadlineReminders_() {
     var ordered = orderedIn_(a.id, orders);
     var by = {};
     users.forEach(function (u) {
-      if (u.kindergarten !== a.kindergarten || ordered(u)) return;
-      var d = userDeadline_(a, u);
-      if (soon(d)) (by[d] = by[d] || []).push(u);
+      // кожна дитина окремо: своя група — своя дата; уже замовили для цієї групи — не нагадуємо
+      var mine = {};
+      userKids_(u).forEach(function (k) {
+        if (k.kindergarten !== a.kindergarten) return;
+        if (ordered(u, Number(k.groupName) || 0)) return;
+        var d = userDeadline_(a, k);
+        if (soon(d) && !mine[d]) { mine[d] = true; (by[d] = by[d] || []).push(u); }
+      });
     });
     Object.keys(by).forEach(function (d) {
       var days = daysBetween_(today, d);
@@ -476,8 +499,8 @@ function adminGroupAlert_(a, g, d, isToday, orders, users) {
   var n = groupNo_(g.name);
   if (n) {
     var ordered = orderedIn_(a.id, orders);
-    var parents = users.filter(function (u) { return u.status !== 'blocked' && u.kindergarten === a.kindergarten && String(u.groupName) === String(n); });
-    var waiting = parents.filter(function (u) { return !ordered(u); }).length;
+    var parents = users.filter(function (u) { return u.status !== 'blocked' && hasKidIn_(u, a.kindergarten, n); });
+    var waiting = parents.filter(function (u) { return !ordered(u, n); }).length;
     if (parents.length) lines.push('Батьків цієї групи з акаунтом на сайті: ' + parents.length + ', ще не замовили: ' + waiting + '.');
   }
   var link = g.id
@@ -1232,8 +1255,8 @@ function audienceUsers_(a) {
   return allUsers_().filter(function (u) {
     if (u.status === 'blocked') return false;
     if (a.kind === 'all') return true;
-    if (a.kind === 'kg') return u.kindergarten === a.kindergarten;
-    if (a.kind === 'group') return u.kindergarten === a.kindergarten && String(u.groupName) === a.group;
+    if (a.kind === 'kg') return userKids_(u).some(function (k) { return k.kindergarten === a.kindergarten; });
+    if (a.kind === 'group') return hasKidIn_(u, a.kindergarten, a.group);
     return u.id === a.userId;
   });
 }

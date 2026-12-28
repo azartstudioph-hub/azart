@@ -34,13 +34,14 @@ function render(u) {
     h('div', { class: 'acc-cab-head' },
       h('h1', { class: 'page-title' }, first ? t('acc.hello', { name: first }) : t('acc.cabinet')),
       h('p', { class: 'page-sub' }, t('acc.cabinetSub'))),
-    qrCard(u),
     !u.complete && editing !== 'profile' ? h('div', { class: 'note note-warn' }, icon('info', 20), h('div', null, t('acc.incomplete'))) : null,
+    // замовлення — одразу під привітанням: заради них у кабінет і заходять
+    ordersBox(),
+    qrCard(u),
     h('div', { class: 'acc-cab-grid' },
       editing === 'profile' ? profileEditor(u) : profileCard(u),
       h('div', { class: 'acc-cab-side' },
-        editing === 'password' ? passwordEditor(u) : securityCard(u))),
-    ordersBox()));
+        editing === 'password' ? passwordEditor(u) : securityCard(u)))));
   if (!u.complete && !editing) { editing = 'profile'; render(u); }
 }
 
@@ -122,12 +123,13 @@ function profileCard(u) {
     h('div', { class: 'acc-box-head' }, h('h2', null, t('acc.profile')),
       h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => { editing = 'profile'; render(u); } }, icon('edit', 16), h('span', null, t('acc.edit')))),
     row(t('acc.name'), u.name), row(t('acc.phone'), phoneLabel(u.phone)), row(t('acc.email'), u.email),
-    row(t('acc.kindergarten'), kindergartenLabel(u.kindergarten)), row(t('acc.group'), u.groupName));
+    row(t('acc.kindergarten'), kindergartenLabel(u.kindergarten)), row(t('acc.group'), u.groupName),
+    (u.children || []).length ? row(t('acc.kidsMore'), u.children.map((c) => `${kindergartenLabel(c.kindergarten)} · ${t('acc.groupN', { n: c.groupName })}`).join('; ')) : null);
 }
 
 function profileEditor(u) {
   const msg = h('div', { class: 'note note-error acc-msg', role: 'alert', hidden: true });
-  const pf = profileFields(u, { emailLocked: !!u.google });
+  const pf = profileFields(u, { emailLocked: !!u.google, children: true });
   const save = h('button', { class: 'btn btn-primary', type: 'submit' }, t('common.save'));
   const cancel = u.complete ? h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => { editing = null; render(u); } }, t('common.cancel')) : null;
   const form = h('form', { class: 'acc-form', novalidate: true }, pf.el, msg, h('div', { class: 'acc-actions' }, save, cancel));

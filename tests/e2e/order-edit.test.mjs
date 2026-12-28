@@ -47,7 +47,7 @@ test('оплачене карткою → «Змінити замовлення�
   // кнопка зміни і підказка про кінцеву дату
   assert.match(await page.locator('.ord-edit-hint').textContent(), /Змінити можна до/);
   await page.click('.ord-edit-btn');
-  await page.waitForSelector('.rrow');
+  await page.waitForSelector('.rrow, .rempty-pick');
   assert.match(page.url(), /form\.html\?.*edit=/);
   assert.match(await page.locator('.fedit-banner').textContent(), /Ви вже оплатили/);
   assert.equal(await page.locator('#customerName').inputValue(), 'Доплата Готівкою');
@@ -94,7 +94,7 @@ test('оплачене → зменшили кількість: повідомл
   payByApi(order);
   const page = await newPage(browser);
   await page.goto(`${app.url}/form.html?album=${a3()}&group=DEMO_PG1&groupName=${encodeURIComponent('Група 1')}&edit=${order.id}&key=${order.secret}`);
-  await page.waitForSelector('.rrow');
+  await page.waitForSelector('.rrow, .rempty-pick');
   await page.locator('.rrow').first().locator('select[data-field="count"]').selectOption('1');
   await page.waitForSelector('.fsum-diff.is-refund');
   assert.match(await page.locator('.fsum-diff').textContent(), /Повернемо/);
@@ -110,7 +110,7 @@ test('оплачене → зменшили кількість: повідомл
 
   // знову збільшили — доплата карткою саме на різницю
   await page.click('.ord-edit-btn');
-  await page.waitForSelector('.rrow');
+  await page.waitForSelector('.rrow, .rempty-pick');
   await page.locator('.rrow').first().locator('select[data-field="count"]').selectOption('4');
   await page.click('.fsubmit');
   await page.waitForSelector('.osuccess .paychoice-card');
@@ -132,7 +132,7 @@ test('з форми зміни — у галерею й назад: вибран
   const page = await newPage(browser);
   await page.goto(orderUrl(order));
   await page.click('.ord-edit-btn');
-  await page.waitForSelector('.rrow');
+  await page.waitForSelector('.rrow, .rempty-pick');
   await page.click('text=Перейти до перегляду фотографій');
   await page.waitForSelector('.gtile');
   assert.match(page.url(), /gallery\.html\?.*edit=/);

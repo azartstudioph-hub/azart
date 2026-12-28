@@ -99,16 +99,30 @@ export function confirmDialog({ title, text, confirmText, cancelText, danger = f
 // --- тости -----------------------------------------------------------------
 let toastHost;
 
-export function toast(message, type = 'info', ms = 3800) {
+/**
+ * Коротке повідомлення внизу. opts.action — кнопка в тості, наприклад { label: 'Повернути', onClick }
+ * («Видалено · Повернути»): з нею тост тримається довше й закривається після натискання.
+ */
+export function toast(message, type = 'info', ms = 3800, opts = {}) {
   if (!toastHost) {
     toastHost = h('div', { class: 'toasts', 'aria-live': 'polite' });
     document.body.appendChild(toastHost);
   }
-  const el = h('div', { class: `toast toast-${type}`, role: type === 'error' ? 'alert' : 'status' }, message);
-  toastHost.appendChild(el);
-  requestAnimationFrame(() => el.classList.add('is-in'));
-  setTimeout(() => {
+  const action = opts && opts.action;
+  const el = h('div', { class: `toast toast-${type}` + (action ? ' toast-has-action' : ''), role: type === 'error' ? 'alert' : 'status' }, h('span', null, message));
+  let timer = 0;
+  const hide = () => {
+    clearTimeout(timer);
     el.classList.remove('is-in');
     setTimeout(() => el.remove(), 250);
-  }, ms);
+  };
+  if (action) {
+    const btn = h('button', { class: 'toast-action', type: 'button' }, action.label);
+    btn.addEventListener('click', () => { hide(); try { action.onClick(); } catch (e) { /* ignore */ } });
+    el.append(btn);
+  }
+  toastHost.appendChild(el);
+  requestAnimationFrame(() => el.classList.add('is-in'));
+  timer = setTimeout(hide, action ? Math.max(ms, 6000) : ms);
+  return { hide };
 }
