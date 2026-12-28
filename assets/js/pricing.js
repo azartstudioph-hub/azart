@@ -45,6 +45,7 @@ export function giftActive(prices, album, base) {
   return base >= threshold;
 }
 
+/** base — сума після подарунка (подаровані електронні фото до порога не рахуються), до відсотка. */
 export function percentDiscount(prices, base) {
   const pairs = [
     [num(prices.discountPriceThreshold), num(prices.discountPercent)],
@@ -58,23 +59,29 @@ export function percentDiscount(prices, base) {
 
 /**
  * items: [{photoNumber, photoType, photoSize, photoFormat, count}] — лише заповнені рядки.
- * Повертає { items:[+price, savedFormat], baseTotal, gift, percent, fullSession, total, totalPhotos }.
+ * Повертає { items:[+price, savedFormat], baseTotal, discountBase, gift, percent, fullSession, total, totalPhotos }:
+ *   baseTotal    — до подарунка й відсотка (за нею вмикається подарунок);
+ *   discountBase — після подарунка, до відсотка (за нею рахуються пороги відсоткової знижки).
  */
 export function calcOrder(prices, album, items, isFullSession) {
   const base = baseTotal(prices, items);
   const gift = giftActive(prices, album, base);
-  const percent = percentDiscount(prices, base);
+  const gifted = (it) => gift && (it.photoFormat === FORMAT_PRINT || it.photoFormat === FORMAT_BOTH);
+  const prePercent = items.map((it) => {
+    const cnt = Number(it.count) || 1;
+    return gifted(it) && typeKey(it.photoType)
+      ? printPrice(prices, it.photoType, it.photoSize) * cnt
+      : baseItemPrice(prices, it.photoType, it.photoSize, it.photoFormat, cnt);
+  });
+  const discountBase = round2(prePercent.reduce((s, p) => s + p, 0));
+  const percent = percentDiscount(prices, discountBase);
 
   let sum = 0;
   let photos = 0;
-  const out = items.map((it) => {
+  const out = items.map((it, i) => {
     const cnt = Number(it.count) || 1;
-    let price = baseItemPrice(prices, it.photoType, it.photoSize, it.photoFormat, cnt);
-    let savedFormat = it.photoFormat;
-    if (gift && (it.photoFormat === FORMAT_PRINT || it.photoFormat === FORMAT_BOTH)) {
-      if (typeKey(it.photoType)) price = printPrice(prices, it.photoType, it.photoSize) * cnt;
-      if (it.photoFormat === FORMAT_PRINT) savedFormat = FORMAT_BOTH;
-    }
+    let price = prePercent[i];
+    const savedFormat = gifted(it) ? FORMAT_BOTH : it.photoFormat;
     if (percent > 0) price = price * (1 - percent / 100);
     price = round2(price);
     sum += price;
@@ -87,6 +94,7 @@ export function calcOrder(prices, album, items, isFullSession) {
   return {
     items: out,
     baseTotal: round2(base),
+    discountBase,
     gift,
     percent,
     fullSession,

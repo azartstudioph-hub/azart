@@ -512,7 +512,7 @@ export default {
   // Редактор цін
   "pe.title": "Price settings",
   "pe.bothUnit": "UAH per photo",
-  "pe.help": "The threshold is inclusive: an order of exactly that amount already gets the discount. A threshold of 0 turns the discount off. Empty fields are not saved — the previous price stays.",
+  "pe.help": "The threshold is inclusive: an order of exactly that amount already gets the discount. Percent thresholds use the amount after the gift: free digital photos do not count towards them. A threshold of 0 turns the discount off. Empty fields are not saved — the previous price stays.",
   "pe.zeroTitle": "Zero prices",
   "pe.zeroText": "Price 0 UAH for: {list}. Parents will be able to order these photos for free. Save anyway?",
   "pe.zeroOk": "Yes, save with 0 UAH",

@@ -40,7 +40,7 @@ function randomItems(portrait) {
 const gas = createGas();
 gas.run('setup');
 
-test('нова логіка цін = дослівна логіка Wix (випадкові замовлення)', () => {
+test('логіка цін = еталон Wix із порогами після подарунка (випадкові замовлення)', () => {
   for (let iter = 0; iter < 3000; iter++) {
     const portrait = rnd() < 0.25;
     const album = { types: portrait ? ['Портрет'] : ['Репортаж', 'На фоні'], discountEnabled: rnd() < 0.6 };
@@ -91,6 +91,30 @@ test('подарунок: «Друковані» зберігаються як �
   const off = P.calcOrder(PRICES, { types: ['На фоні'], discountEnabled: false }, items, false);
   assert.equal(off.gift, false);
   assert.equal(off.items[0].savedFormat, 'Друковані');
+});
+
+test('поріг відсотка рахується після подарунка: подаровані електронні фото до нього не входять', () => {
+  const both = (n, size, count) => ({ photoNumber: 'IMG_' + n, photoType: 'На фоні', photoSize: size, photoFormat: 'Друковані + електронні', count });
+  const ALBUM = { types: ['На фоні'], discountEnabled: true };
+  const run = (items, album = ALBUM) => {
+    const c = P.calcOrder(PRICES, album, items, false);
+    const s = gas.ctx.calcOrder_(PRICES, album, items, false);
+    ['baseTotal', 'discountBase', 'gift', 'percent', 'total'].forEach((k) => assert.equal(s[k], c[k], 'сервер = сайт: ' + k));
+    return c;
+  };
+  // 6 фото «друк + електронні»: 6 × 150 друку + 6 × 10 = 960; подарунок знімає 60 → 900, до знижки 10% ще 100, а не 40
+  const six = [1, 2, 3, 4, 5, 6].map((n) => both(n, '20x30', 1));
+  let r = run(six);
+  assert.deepEqual([r.baseTotal, r.discountBase, r.total, r.gift, r.percent], [960, 900, 900, true, 0]);
+  // ще одне 10x15 лише друком: 960 друку + 6 × 10 = 1020. Раніше знижка вмикалась завдяки подарованим фото, тепер — ні
+  r = run([...six, { ...both(7, '10x15', 1), photoFormat: 'Друковані' }]);
+  assert.deepEqual([r.baseTotal, r.discountBase, r.percent, r.total], [1020, 960, 0, 960]);
+  // рівно 1000 після подарунка — знижка 10% діє
+  r = run([both(1, '30x45', 5)]);
+  assert.deepEqual([r.baseTotal, r.discountBase, r.percent, r.total], [1010, 1000, 10, 900]);
+  // подарунок у святі вимкнено: електронні фото платні, тож до порога входять
+  r = run([...six, both(7, '10x15', 1)], { types: ['На фоні'], discountEnabled: false });
+  assert.deepEqual([r.baseTotal, r.discountBase, r.percent], [1030, 1030, 10]);
 });
 
 test('портрет: «Вся фотосесія» = фіксована ціна', () => {

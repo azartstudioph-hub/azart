@@ -11,7 +11,7 @@
 var AZART = {
   // Версія сервера — дата РРРР.ММ.ДД. Та сама дата стоїть у assets/js/version.js: якщо сайт новіший,
   // адмінка нагадає оновити файли Apps Script (Розгорнути → Нова версія).
-  VERSION: '2026.12.27',
+  VERSION: '2026.12.28',
   TZ: 'Europe/Kiev',
   // Адреса сайту — для кнопок у Telegram і посилань у листах (можна змінити властивістю SITE_URL)
   SITE_URL: 'https://azartstudioph-hub.github.io/azart/',

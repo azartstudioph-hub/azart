@@ -18,7 +18,9 @@
  *    (ціна = друк × кількість), а формат «Друковані» зберігається як
  *    «Друковані + електронні». Рядки «Електронні» залишаються платними.
  *  - Відсоткова знижка: найбільший відсоток із трьох порогів, які досягнуті
- *    за baseTotal; застосовується до кожної позиції окремо з округленням до копійок.
+ *    за discountBase — сумою ПІСЛЯ подарунка (подаровані електронні фото клієнт не оплачує,
+ *    тож до порога вони не рахуються); застосовується до кожної позиції окремо
+ *    з округленням до копійок. Це свідома відмінність від Wix, де поріг рахувався до подарунка.
  *  - Портрет + «Вся фотосесія»: підсумок = фіксована ціна сесії.
  */
 
@@ -81,7 +83,8 @@ function giftActive_(prices, album, baseTotal) {
   return baseTotal >= threshold;
 }
 
-function percentDiscount_(prices, baseTotal) {
+/** discountBase — сума після подарунка, до відсотка. */
+function percentDiscount_(prices, discountBase) {
   var pairs = [
     [num_(prices.discountPriceThreshold), num_(prices.discountPercent)],
     [num_(prices.discountPriceThreshold2), num_(prices.discountPercent2)],
@@ -89,7 +92,7 @@ function percentDiscount_(prices, baseTotal) {
   ];
   var active = 0;
   pairs.forEach(function (p) {
-    if (p[0] > 0 && p[1] > 0 && baseTotal >= p[0] && p[1] > active) active = p[1];
+    if (p[0] > 0 && p[1] > 0 && discountBase >= p[0] && p[1] > active) active = p[1];
   });
   return active;
 }
@@ -101,7 +104,7 @@ function isPortraitAlbum_(album) {
 /**
  * Рахує замовлення.
  * items: [{photoNumber, photoType, photoSize, photoFormat, count}]
- * Повертає {items:[... + price, savedFormat], baseTotal, gift, percent, fullSession, total, totalPhotos}
+ * Повертає {items:[... + price, savedFormat], baseTotal, discountBase, gift, percent, fullSession, total, totalPhotos}
  */
 function calcOrder_(prices, album, items, isFullSession) {
   var baseTotal = 0;
@@ -109,18 +112,26 @@ function calcOrder_(prices, album, items, isFullSession) {
     baseTotal += baseItemPrice_(prices, it.photoType, it.photoSize, it.photoFormat, it.count);
   });
   var gift = giftActive_(prices, album, baseTotal);
-  var percent = percentDiscount_(prices, baseTotal);
+  var gifted = function (it) { return gift && (it.photoFormat === AZART.FORMAT_PRINT || it.photoFormat === AZART.FORMAT_BOTH); };
+  // ціни позицій після подарунка — від їхньої суми й рахуються пороги відсоткової знижки
+  var discountBase = 0;
+  var prePercent = items.map(function (it) {
+    var cnt = Number(it.count) || 1;
+    var price = gifted(it) && typeKey_(it.photoType)
+      ? printPrice_(prices, it.photoType, it.photoSize) * cnt
+      : baseItemPrice_(prices, it.photoType, it.photoSize, it.photoFormat, cnt);
+    discountBase += price;
+    return price;
+  });
+  discountBase = round2_(discountBase);
+  var percent = percentDiscount_(prices, discountBase);
 
   var sum = 0;
   var photos = 0;
-  var out = items.map(function (it) {
+  var out = items.map(function (it, i) {
     var cnt = Number(it.count) || 1;
-    var price = baseItemPrice_(prices, it.photoType, it.photoSize, it.photoFormat, cnt);
-    var savedFormat = it.photoFormat;
-    if (gift && (it.photoFormat === AZART.FORMAT_PRINT || it.photoFormat === AZART.FORMAT_BOTH)) {
-      if (typeKey_(it.photoType)) price = printPrice_(prices, it.photoType, it.photoSize) * cnt;
-      if (it.photoFormat === AZART.FORMAT_PRINT) savedFormat = AZART.FORMAT_BOTH;
-    }
+    var price = prePercent[i];
+    var savedFormat = gifted(it) ? AZART.FORMAT_BOTH : it.photoFormat;
     if (percent > 0) price = price * (1 - percent / 100);
     price = round2_(price);
     sum += price;
@@ -140,6 +151,7 @@ function calcOrder_(prices, album, items, isFullSession) {
   return {
     items: out,
     baseTotal: round2_(baseTotal),
+    discountBase: discountBase,
     gift: gift,
     percent: percent,
     fullSession: fullSession,

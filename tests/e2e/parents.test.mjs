@@ -214,3 +214,52 @@ test('кабінет: замовлення вгорі з «Оплатити ка
   assert.match(await page.locator('.ord-who').textContent(), /група 5/);
   assert.ok(app.gas.post({ action: 'saveSettings', token, settings: { cardPayments: 'off' } }).ok);
 });
+
+test('підказка до знижки рахує суму після подарунка: 6 фото, разом 900 — до 1000 лишилось 100, а не 40', async () => {
+  const page = await newPage(browser, { width: 390, height: 844, mobile: true });
+  await page.goto(`${app.url}/gallery.html?${g2()}`);
+  await page.waitForSelector('.gtile');
+  for (let i = 0; i < 6; i++) await page.locator('.gsel-btn').nth(i).click();
+  await page.click('#confirm');
+  await page.waitForSelector('.rrow');
+  assert.equal(await page.locator('.rrow').count(), 6);
+  for (let i = 0; i < 6; i++) {
+    const row = page.locator('.rrow').nth(i);
+    const type = row.locator('select[data-field="type"]');
+    if (await type.isEnabled()) await type.selectOption('На фоні');
+    await row.locator('select[data-field="size"]').selectOption('20x30');
+    await row.locator('select[data-field="format"]').selectOption('Друковані + електронні');
+  }
+  const total = page.locator('.fsum-total');
+  assert.match((await total.textContent()).replace(/\s/g, ''), /900грн/);
+  assert.match(await page.locator('#app').textContent(), /електронні фото безкоштовно/);
+  assert.equal((await page.locator('.fnext').textContent()).trim(), 'Ще 100 грн — і знижка 10%');
+  if (process.env.SHOT) { await page.locator('.fnext').scrollIntoViewIfNeeded(); await page.screenshot({ path: process.env.SHOT }); }
+  assert.deepEqual(page.errors, []);
+});
+
+test('замовлення, оформлене за старим правилом: без змін показує свою суму, після зміни — нову', async () => {
+  const call = (p) => { const r = app.gas.post(p); assert.ok(r.ok, JSON.stringify(r.error)); return r.data; };
+  const item = (n, size, format) => ({ photoNumber: n, photoType: 'На фоні', photoSize: size, photoFormat: format, count: 1 });
+  const both = 'Друковані + електронні';
+  const items = [1, 2, 3, 4, 5, 6].map((n) => item(`IMG_90${n}.JPG`, '20x30', both)).concat(item('IMG_907.JPG', '10x15', both));
+  const o = call({ action: 'createOrder', requestId: 'oldrule12345', order: { albumId: a1(), groupFolderId: 'DEMO_G2', groupName: 'Група 2', clientName: 'Олена Тест', phone: '0631112233', items } });
+  assert.equal(o.totalPrice, 960);
+  // як було до зміни правила: база 1030 давала 10% → 864
+  app.gas.run('withLock_', () => {
+    const row = app.gas.run('readAll_', 'Orders').find((x) => x.id === o.id);
+    row.totalPrice = 864;
+    app.gas.run('writeRow_', 'Orders', row);
+    app.gas.run('readAll_', 'OrderItems').filter((x) => x.orderId === o.id).forEach((x) => { x.price *= 0.9; app.gas.run('writeRow_', 'OrderItems', x); });
+  });
+  const page = await newPage(browser);
+  await page.goto(`${app.url}/form.html?${g2()}&edit=${o.id}&key=${o.secret}`);
+  await page.waitForSelector('.rrow');
+  const total = () => page.locator('.fsum-total').textContent().then((s) => s.replace(/\s/g, ''));
+  assert.match(await total(), /864грн/);
+  assert.equal(await page.locator('.fnext').isHidden(), true);
+  await page.locator('.rrow').nth(6).locator('select[data-field="size"]').selectOption('15x21');
+  assert.match(await total(), /990грн/);
+  assert.match(await page.locator('.fnext').textContent(), /Ще 10 грн — і знижка 10%/);
+  assert.deepEqual(page.errors, []);
+});
