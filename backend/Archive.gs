@@ -420,3 +420,107 @@ function archiveUpdateOrder_(id, fn) {
   }
   return false;
 }
+
+// ---------------------------------------------------------------
+// Нещодавно видалене: копія на 24 години й відновлення
+// ---------------------------------------------------------------
+
+var TRASH_ = {
+  KEEP_HOURS: 24,
+  CHUNK: 40000          // символів у клітинці (Google дозволяє 50 000)
+};
+
+function trashCutoff_() { return iso_(new Date(Date.now() - TRASH_.KEEP_HOURS * 3600000)); }
+
+/**
+ * Кладе копію рядків в аркуш Trash. Викликається під замком ДО видалення: копію одразу перечитуємо,
+ * і якщо вона неповна — помилка, видалення не починається.
+ *   parts: [[аркуш, рядки], …]; info — що показати в адмінці. Повертає номер видалення (batch).
+ */
+function trashPut_(kind, ref, info, parts) {
+  var batch = newId_();
+  var at = iso_();
+  var out = [], total = 0;
+  parts.forEach(function (p) {
+    var chunk = [], size = 0;
+    var flush = function () {
+      if (!chunk.length) return;
+      out.push({ id: newId_(), batch: batch, at: at, kind: kind, ref: ref, info: out.length ? null : info, sheet: p[0], count: chunk.length, rows: chunk });
+      chunk = []; size = 0;
+    };
+    p[1].forEach(function (r) {
+      var c = {};
+      Object.keys(r).forEach(function (k) { if (k !== '__row') c[k] = r[k]; });
+      var len = JSON.stringify(c).length + 1;
+      if (size + len > TRASH_.CHUNK) flush();
+      chunk.push(c); size += len; total++;
+    });
+    flush();
+  });
+  appendRows_(SHEETS.TRASH, out);
+  var saved = 0;
+  readAll_(SHEETS.TRASH).forEach(function (t) { if (t.batch === batch && Array.isArray(t.rows)) saved += t.rows.length; });
+  if (saved !== total) {
+    deleteWhere_(SHEETS.TRASH, function (t) { return t.batch === batch; });
+    fail_('INTERNAL', 'Не вдалося зберегти копію для відновлення, тому нічого не видалено. Спробуйте ще раз.');
+  }
+  return batch;
+}
+
+/** Що ще можна відновити (для адмінки), новіші — першими. */
+function trashList_() {
+  var cutoff = trashCutoff_();
+  var by = {}, deletedAlbums = {};
+  readAll_(SHEETS.TRASH).forEach(function (t) {
+    if (!t.batch || !(t.at > cutoff)) return;
+    if (!by[t.batch]) by[t.batch] = { batch: t.batch, kind: t.kind, ref: t.ref, at: t.at, until: iso_(new Date(Date.parse(t.at) + TRASH_.KEEP_HOURS * 3600000)) };
+    var info = t.info;
+    if (info) Object.keys(info).forEach(function (k) { by[t.batch][k] = info[k]; });
+    if (t.kind === 'album') deletedAlbums[t.ref] = true;
+  });
+  var list = Object.keys(by).map(function (k) { return by[k]; });
+  // замовлення видаленого свята: спершу повертають свято
+  list.forEach(function (x) { if (x.kind === 'order' && deletedAlbums[x.albumId]) x.needAlbum = true; });
+  return list.sort(function (a, b) { return a.at < b.at ? 1 : a.at > b.at ? -1 : 0; });
+}
+
+/** Прибирає копії, старші за добу (кожні 30 хвилин разом зі звіркою оплат і в щоденному запуску). */
+function trashPurge_() {
+  var cutoff = trashCutoff_();
+  if (!readAll_(SHEETS.TRASH).some(function (t) { return !(t.at > cutoff); })) return 0;
+  return withLock_(function () { return deleteWhere_(SHEETS.TRASH, function (t) { return !(t.at > cutoff); }); });
+}
+
+/** { batch } — повернути видалене свято (з усіма замовленнями) або замовлення. */
+function apiRestoreDeleted_(req) {
+  var batch = String(req.batch || '');
+  if (!batch) fail_('BAD_REQUEST', 'Не вказано, що відновити');
+  return withLock_(function () {
+    var cutoff = trashCutoff_();
+    var rows = readAll_(SHEETS.TRASH).filter(function (t) { return t.batch === batch && t.at > cutoff; });
+    if (!rows.length) fail_('NOT_FOUND', 'Відновити вже не можна: минуло понад ' + TRASH_.KEEP_HOURS + ' години або це вже відновлено.');
+    var get = function (sheet) {
+      return rows.filter(function (t) { return t.sheet === sheet; }).reduce(function (a, t) { return a.concat(Array.isArray(t.rows) ? t.rows : []); }, []);
+    };
+    var data = { albums: get(SHEETS.ALBUMS), orders: get(SHEETS.ORDERS), items: get(SHEETS.ITEMS), deliveries: get(SHEETS.DELIVERIES) };
+    var kind = rows[0].kind, renamed = false, albumId;
+    if (kind === 'album') {
+      albumId = rows[0].ref;
+      // за цей час могли створити бланк із такою самою назвою
+      var norm = function (s) { return String(s || '').replace(/\s+/g, ' ').trim().toLowerCase(); };
+      var used = {};
+      readAll_(SHEETS.ALBUMS).forEach(function (a) { if (a.id !== albumId) used[norm(a.title)] = true; });
+      data.albums.forEach(function (a) {
+        var base = a.title, n = 1;
+        while (used[norm(a.title)]) { a.title = base + ' (відновлено' + (n > 1 ? ' ' + n : '') + ')'; n++; renamed = true; }
+      });
+    } else {
+      albumId = data.orders.length ? data.orders[0].albumId : '';
+      if (!findAlbum_(albumId)) fail_('CONFLICT', 'Свята, до якого належить це замовлення, зараз немає серед бланків. Спершу поверніть свято, а потім замовлення.');
+    }
+    putRows_(data);
+    deleteWhere_(SHEETS.TRASH, function (t) { return t.batch === batch; });
+    forgetUsage_();
+    return { kind: kind, renamed: renamed, album: adminAlbum_(albumId), orders: data.orders.length, trash: trashList_() };
+  });
+}

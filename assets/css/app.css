@@ -2160,6 +2160,17 @@ html.qr-open, html.qr-open body { overflow: hidden; }
 .adm-warns .note > div { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .adm-badge { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--red); color: #fff; font-size: 11.5px; font-weight: 700; margin-left: 4px; }
 .adm-card.is-draft { border-style: dashed; }
+/* нещодавно видалені бланки й замовлення (відновлення протягом доби) */
+.adm-trash { margin-top: 18px; padding: 14px 18px 8px; border: 1.5px dashed var(--border); border-radius: 18px; background: var(--surface-2); }
+.adm-trash-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--muted); font-size: 13.5px; }
+.adm-trash-head h2 { margin: 0; font-size: 16px; color: var(--text); }
+.adm-trash-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 10px 0; border-top: 1px solid var(--border); }
+.adm-trash-head + .adm-trash-row { border-top: 0; }
+.adm-trash-main { min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13.5px; color: var(--muted); overflow-wrap: anywhere; }
+.adm-trash-main b { font-size: 15px; color: var(--text); }
+.adm-trash-left { color: var(--amber); font-weight: 600; }
+.adm-trash-btn { flex: none; background: var(--bg); }
+.adm-trash .adm-link { margin: 4px 0 8px; }
 .adm-draft { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
 .adm-draft-tag { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 999px; background: var(--amber-soft); color: var(--amber); font-size: 12.5px; font-weight: 700; }
 .rep-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 18px; align-items: start; }

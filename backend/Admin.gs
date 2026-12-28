@@ -19,21 +19,32 @@ function apiAdminOverview_(req) {
   orders.forEach(function (o) { counts[o.albumId] = (counts[o.albumId] || 0) + 1; });
   var lastDay = lastOrderDays_(orders);
   var users = allUsers_();
-  var albums = sortByCreatedDesc_(loadAlbums_()).map(function (a) {
-    var p = albumPublic_(a);
-    p.orderCount = counts[a.id] || 0;
-    var r = archiveReady_(a, lastDay[a.id]);
-    p.archivable = r.ok;
-    p.idleDays = r.idle;
-    p.stats = albumStats_(a, orders, users);
-    return p;
-  });
+  var albums = sortByCreatedDesc_(loadAlbums_()).map(function (a) { return adminAlbumOut_(a, counts[a.id], lastDay[a.id], orders, users); });
   var db = null;
   try { db = dbUsage_(); } catch (e) { console.error('dbUsage_: ' + (e && e.message)); }
   return {
     albums: albums, totals: { albums: albums.length, orders: orders.length }, db: db,
-    warnings: adminWarnings_(), reports: reportsUnseen_(), version: AZART.VERSION
+    warnings: adminWarnings_(), reports: reportsUnseen_(), version: AZART.VERSION,
+    trash: trashList_()
   };
+}
+
+/** Бланк для картки в адмінці: кількість замовлень, чи можна в архів, статистика. */
+function adminAlbumOut_(a, count, lastDay, orders, users) {
+  var p = albumPublic_(a);
+  p.orderCount = count || 0;
+  var r = archiveReady_(a, lastDay);
+  p.archivable = r.ok;
+  p.idleDays = r.idle;
+  p.stats = albumStats_(a, orders, users);
+  return p;
+}
+
+function adminAlbum_(id) {
+  var a = findAlbum_(id);
+  if (!a) return null;
+  var orders = readAll_(SHEETS.ORDERS).filter(function (o) { return o.albumId === a.id; });
+  return adminAlbumOut_(a, orders.length, lastOrderDays_(orders)[a.id], orders, allUsers_());
 }
 
 /**
@@ -220,13 +231,21 @@ function apiDeleteAlbum_(req) {
   var id = String(req.id || '');
   if (!id) fail_('BAD_REQUEST', 'Не вказано бланк');
   return withLock_(function () {
-    if (!findAlbum_(id)) fail_('NOT_FOUND', 'Бланк не знайдено');
-    var orderIds = {};
-    readAll_(SHEETS.ORDERS).forEach(function (o) { if (o.albumId === id) orderIds[o.id] = true; });
+    var album = findAlbum_(id);
+    if (!album) fail_('NOT_FOUND', 'Бланк не знайдено');
+    var set = {};
+    set[id] = true;
+    var data = collectAlbums_(set);
+    var orderIds = data.oset;
+    // копія на добу: випадково видалене можна повернути кнопкою в адмінці
+    var batch = trashPut_('album', id, {
+      title: album.title, kindergarten: album.kindergarten, orders: data.orders.length,
+      sum: money2_(data.orders.reduce(function (s, o) { return s + (Number(o.totalPrice) || 0); }, 0))
+    }, [[SHEETS.ALBUMS, data.albums], [SHEETS.ORDERS, data.orders], [SHEETS.ITEMS, data.items]]);
     var items = deleteWhere_(SHEETS.ITEMS, function (i) { return orderIds[i.orderId] === true; });
     var orders = deleteWhere_(SHEETS.ORDERS, function (o) { return o.albumId === id; });
     deleteWhere_(SHEETS.ALBUMS, function (a) { return a.id === id; });
-    return { deleted: true, orders: orders, items: items };
+    return { deleted: true, orders: orders, items: items, batch: batch, trash: trashList_() };
   });
 }
 
@@ -300,10 +319,18 @@ function apiSetOrderStatus_(req) {
 function apiDeleteOrder_(req) {
   var id = String(req.id || '');
   return withLock_(function () {
-    var n = deleteWhere_(SHEETS.ORDERS, function (o) { return o.id === id; });
-    if (!n) fail_('NOT_FOUND', 'Замовлення не знайдено');
+    var order = findOrderRow_(id);
+    if (!order) fail_('NOT_FOUND', 'Замовлення не знайдено');
+    var album = findAlbum_(order.albumId);
+    // копія на добу: випадково видалене можна повернути кнопкою в адмінці
+    var batch = trashPut_('order', id, {
+      title: order.clientName, albumId: order.albumId, albumTitle: album ? album.title : '',
+      kindergarten: album ? album.kindergarten : '', groupName: order.groupName,
+      photos: Number(order.totalPhotos) || 0, sum: Number(order.totalPrice) || 0
+    }, [[SHEETS.ORDERS, [order]], [SHEETS.ITEMS, readAll_(SHEETS.ITEMS).filter(function (i) { return i.orderId === id; })]]);
     deleteWhere_(SHEETS.ITEMS, function (i) { return i.orderId === id; });
-    return { deleted: true };
+    deleteWhere_(SHEETS.ORDERS, function (o) { return o.id === id; });
+    return { deleted: true, batch: batch };
   });
 }
 
