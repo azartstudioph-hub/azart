@@ -100,3 +100,18 @@ test('статистика на картці бланка; попереджен�
   await page.waitForSelector('#set-fopName');
   assert.ok(post({ action: 'saveSettings', settings: { cardPayments: 'off' } }).ok);
 });
+
+test('сервер не оновлено після сайту — адмінка нагадує оновити Apps Script', async () => {
+  const page = await adminPage();
+  await page.goto(`${app.url}/admin.html`);
+  await page.waitForSelector('.adm-card');
+  assert.equal(await page.locator('.adm-warns :text("Оновіть файли сервера")').count(), 0, 'версії збігаються — тихо');
+  const was = app.gas.ctx.AZART.VERSION;
+  app.gas.ctx.AZART.VERSION = '1.0.0';
+  try {
+    await page.reload();
+    await page.waitForSelector('.adm-warns :text("Оновіть файли сервера")');
+    assert.match(await page.locator('.adm-warns').textContent(), /версія 1\.0\.0/);
+  } finally { app.gas.ctx.AZART.VERSION = was; }
+  assert.deepEqual(page.errors, []);
+});

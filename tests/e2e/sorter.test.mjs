@@ -20,16 +20,21 @@ test('сортувальник: із токеном підключається �
   assert.deepEqual(page.errors, []);
 });
 
-test('сортувальник: без токена просить пароль, неправильний пароль — помилка, правильний — підключає', async () => {
+test('сортувальник: без входу просить увійти через Google; чужий акаунт — відмова; ваш — підключає', async () => {
   const page = await newPage(browser);
   await page.goto(`${app.url}/sorter/index.html`);
-  await page.waitForSelector('#loginRow:not([hidden])');
-  await page.fill('#pw', 'wrong');
-  await page.click('#connect');
-  await page.waitForFunction(() => document.querySelector('#m1').classList.contains('err'));
-  await page.fill('#pw', 'admin');
-  await page.click('#connect');
+  await page.waitForSelector('#loginRow:not([hidden]) .dev-gsi-btn');
+  assert.equal(await page.locator('#pw').count(), 0, 'пароля більше немає');
+  assert.match(await page.locator('#m1').textContent(), /Увійдіть акаунтом Google/);
+
+  await page.evaluate(() => localStorage.setItem('dev_google_email', 'stranger@example.com'));
+  await page.click('.dev-gsi-btn');
+  await page.waitForSelector('.gsi-msg:not([hidden])');
+  assert.equal(await page.locator('#album option').count(), 0);
+
+  await page.evaluate(() => localStorage.setItem('dev_google_email', 'azartstudioph@gmail.com'));
+  await page.click('.dev-gsi-btn');
   await page.waitForFunction(() => document.querySelectorAll('#album option').length >= 3);
   assert.equal(await page.locator('#loginRow').isHidden(), true);
-  assert.deepEqual(page.errors.filter((e) => !/401|403|UNAUTHORIZED/.test(e)), []);
+  assert.deepEqual(page.errors.filter((e) => !/401|403|UNAUTHORIZED|FORBIDDEN/.test(e)), []);
 });

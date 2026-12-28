@@ -20,6 +20,7 @@ import { photoAppButton } from '../admin/photo-app.js';
 import { openReportsModal } from '../admin/reports-modal.js';
 import { formatMoney } from '../pricing.js';
 import { CONFIG } from '../config.js';
+import { SERVER_VERSION, serverOutdated } from '../version.js';
 
 mountLayout({ active: null, account: false });
 document.title = t('admin.title') + ' — AZART';
@@ -99,6 +100,10 @@ function warningsBox(list, openSettings, openReports) {
       const b = h('button', { class: 'btn btn-primary btn-sm', type: 'button' }, t('admin.fill'));
       b.addEventListener('click', openSettings);
       return h('div', { class: 'note note-warn' }, icon('info', 20), h('div', null, h('p', null, t('admin.wFop')), b));
+    }
+    if (w.code === 'OLD_SERVER') {
+      return h('div', { class: 'note note-warn' }, icon('info', 20),
+        h('div', null, h('p', null, h('b', null, t('admin.wOldServerTitle'))), h('p', null, t('admin.wOldServer', { site: SERVER_VERSION, server: w.server || '—' }))));
     }
     if (w.code === 'LIQPAY_URL') return h('div', { class: 'note note-warn' }, icon('info', 20), h('div', null, t('admin.wLiqpayUrl')));
     if (w.code === 'RECENT_ERRORS') {
@@ -277,7 +282,10 @@ function dashboard(data) {
 async function load() {
   // apiUrl — адреса сервера з config.js: сервер запам'ятовує її для повідомлень LiqPay
   const [overview, p] = await Promise.all([api('adminOverview', { apiUrl: CONFIG.API_URL }), api('getPrices')]);
-  return { albums: overview.albums, prices: p.prices, db: overview.db || null, warnings: overview.warnings || [], reports: overview.reports || 0 };
+  const warnings = (overview.warnings || []).slice();
+  // сайт оновлено, а файли Apps Script — ще ні: нові функції можуть не працювати
+  if (serverOutdated(overview.version)) warnings.unshift({ code: 'OLD_SERVER', server: overview.version || '' });
+  return { albums: overview.albums, prices: p.prices, db: overview.db || null, warnings, reports: overview.reports || 0 };
 }
 
 async function boot() {

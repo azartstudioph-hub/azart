@@ -38,7 +38,7 @@ function doPost(e) {
 
     if (route.admin && !isAdmin_(req.token)) fail_('UNAUTHORIZED', 'Потрібен вхід адміністратора');
 
-    var out = { ok: true, data: route.fn(req) };
+    var out = { ok: true, data: withMemo_(function () { return route.fn(req); }) };
     // Адміністратор працює — подовжуємо вхід, щоб не викидало посеред роботи.
     if (route.admin) { var renew = renewToken_(req.token); if (renew) out.renew = renew; }
     // Користувач заходить на сайт — подовжуємо його вхід (раз на добу), щоб не викидало ніколи.
@@ -135,8 +135,6 @@ function routes_() { return {
   adminAlertTest:       { fn: apiAdminAlertTest_, admin: true },
   uploadGroupPhoto: { fn: apiUploadGroupPhoto_, admin: true },
   exportData:       { fn: apiExportData_, admin: true },
-  importData:       { fn: apiImportData_, admin: true },
-  migrateWixPhotos: { fn: apiMigrateWixPhotos_, admin: true },
   getSettings:      { fn: apiGetSettings_, admin: true },
   adminListUsers:   { fn: apiAdminListUsers_, admin: true },
   adminResetUserPassword: { fn: apiAdminResetUserPassword_, admin: true },

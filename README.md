@@ -13,7 +13,7 @@ gallery.html, form.html, prices.html     сторінки для клієнті�
 album-orders.html, order.html            перегляд замовлень
 photos.html                              електронні фото клієнта (лише за особистим посиланням)
 client.html                              картка клієнта за його QR-кодом (бачить лише адміністратор)
-admin.html, print.html, import.html      адміністратор
+admin.html, print.html                   адміністратор
 sorter/                                  програма створення папок для друку (Chrome/Edge)
 photo/                                   програма автообробки фото (Python; збирається в .exe)
 assets/js/config.js                      ← єдине місце налаштувань (API_URL, DRIVE_API_KEY, GOOGLE_CLIENT_ID, садочки, контакти)
