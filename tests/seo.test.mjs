@@ -45,6 +45,10 @@ test('головна: дані для Google (назви «Азарт», міс�
   assert.doesNotMatch(JSON.stringify(ld), /садоч|друк/i);
 });
 
+test('іконка для пошуку: PNG на кожній публічній сторінці (SVG Google не підтримує)', () => {
+  for (const f of PUBLIC) assert.match(read(f), /<link rel="icon" type="image\/png" sizes="192x192" href="assets\/img\/icon-192\.png">/, f);
+});
+
 test('карта сайту — лише публічні сторінки; файл підтвердження Search Console', () => {
   const xml = read('sitemap.xml');
   const locs = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
