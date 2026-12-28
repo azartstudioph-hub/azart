@@ -14,6 +14,7 @@ import { openViewer } from '../viewer.js';
 import { payByCard } from '../payment.js';
 import { qrTile } from '../qr.js';
 import { markButtons } from '../admin/marks.js';
+import { rememberDeleted } from '../admin/trash.js';
 
 mountLayout({ active: 'orders' });
 
@@ -318,13 +319,14 @@ loadInto(box, load, ({ order, album }) => {
     const del = h('button', { class: 'btn btn-ghost btn-sm ord-delete', type: 'button' }, icon('trash', 16), h('span', null, t('order.delete')));
     del.addEventListener('click', async () => {
       const ok = await confirmDialog({
-        title: t('order.deleteTitle'), text: t('order.deleteText', { name: order.clientName }),
+        title: t('order.deleteTitle'), text: t(order.keepDeletedHours ? 'order.deleteSoft' : 'order.deleteText', { name: order.clientName }),
         confirmText: t('common.delete'), danger: true
       });
       if (!ok) return;
       del.disabled = true;
       try {
-        await api('deleteOrder', { id: order.id }, { retries: 0 });
+        const r = await api('deleteOrder', { id: order.id }, { retries: 0 });
+        rememberDeleted(r.batch, order.clientName);         // список замовлень запропонує «Повернути»
         toast(t('order.deleted'), 'success', 1800);
         setTimeout(() => { location.href = back.href; }, 500);
       } catch (e) {

@@ -120,6 +120,7 @@ function routes_() { return {
   savePrices:       { fn: apiSavePrices_, admin: true },
   setOrderStatus:   { fn: apiSetOrderStatus_, admin: true },
   deleteOrder:      { fn: apiDeleteOrder_, admin: true },
+  restoreDeleted:   { fn: apiRestoreDeleted_, admin: true },
   listOrdersFull:   { fn: apiListOrdersFull_, admin: true },
   adminNotify:          { fn: apiAdminNotify_, admin: true },
   adminNotifyHistory:   { fn: apiAdminNotifyHistory_, admin: true },
@@ -688,6 +689,8 @@ function apiGetOrder_(req) {
     summary.canEdit = !arch && canEditOrder_(album, admin, order);
   }
   if (arch) summary.archived = true;
+  // скільки годин після видалення замовлення можна відновити (текст у вікні «Видалити замовлення?»)
+  if (admin) summary.keepDeletedHours = TRASH_.KEEP_HOURS;
   return {
     order: summary,
     album: album ? {

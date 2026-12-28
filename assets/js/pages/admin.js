@@ -18,6 +18,7 @@ import { openScanner } from '../qr.js';
 import { deadlineView, otherText } from '../deadlines.js';
 import { photoAppButton } from '../admin/photo-app.js';
 import { openReportsModal } from '../admin/reports-modal.js';
+import { trashBox, restoreDeleted } from '../admin/trash.js';
 import { formatMoney } from '../pricing.js';
 import { CONFIG } from '../config.js';
 import { SERVER_VERSION, serverOutdated } from '../version.js';
@@ -122,6 +123,9 @@ function dashboard(data) {
   const summary = h('p', { class: 'adm-summary' });
   const dbWarn = h('div', { class: 'note note-warn adm-db-warn', hidden: true });
   const grid = h('div', { class: 'adm-grid' });
+  // нещодавно видалені бланки й замовлення (null — сервер ще без цієї можливості)
+  let trash = data.trash;
+  const trashHost = h('div', { class: 'adm-trash-host' });
   const empty = h('p', { class: 'state', hidden: true }, t('admin.none'));
 
   function paintSummary() {
@@ -143,6 +147,23 @@ function dashboard(data) {
     const open = h('button', { class: 'btn btn-primary btn-sm', type: 'button' }, icon('archive', 16), h('span', null, t('arc.open')));
     open.addEventListener('click', openArchive);
     dbWarn.replaceChildren(icon('info', 20), h('div', null, h('p', null, warnText(db)), open));
+  }
+
+  function paintTrash() {
+    trashHost.replaceChildren(...(trash && trash.length ? [trashBox(trash, onRestored)] : []));
+  }
+
+  /** Відновлено видалене: бланк повертається на своє місце, у замовлення — оновлюється лічильник. */
+  function onRestored(r) {
+    trash = r.trash || [];
+    if (r.album) {
+      albums = [r.album, ...albums.filter((a) => a.id !== r.album.id)]
+        .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    }
+    toast(r.kind === 'album' ? t(r.renamed ? 'trash.albumBackRenamed' : 'trash.albumBack', { title: r.album ? r.album.title : '' }) : t('trash.orderBack'), 'success', r.renamed ? 8000 : 4500);
+    paintGrid();
+    paintSummary();
+    paintTrash();
   }
 
   function openArchive() {
@@ -178,17 +199,22 @@ function dashboard(data) {
       const n = album.orderCount || 0;
       const ok = await confirmDialog({
         title: t('admin.deleteTitle'),
-        text: n ? t('admin.deleteTextN', { title: album.title, n }) + (album.archivable ? ' ' + t('admin.deleteArchive') : '') : t('admin.deleteText', { title: album.title }),
+        text: t(trash ? (n ? 'admin.deleteSoftN' : 'admin.deleteSoft') : (n ? 'admin.deleteTextN' : 'admin.deleteText'), { title: album.title, n }) +
+          (n && album.archivable ? ' ' + t('admin.deleteArchive') : ''),
         confirmText: n ? t('admin.deleteOkN', { n }) : t('common.delete'), danger: true
       });
       if (!ok) return;
       delBtn.disabled = true;
       try {
-        await api('deleteAlbum', { id: album.id }, { retries: 0, timeout: 90000 });
+        const r = await api('deleteAlbum', { id: album.id }, { retries: 0, timeout: 90000 });
         albums = albums.filter((a) => a.id !== album.id);
-        toast(t('admin.deleted'), 'success');
+        if (r.trash) trash = r.trash;
+        toast(t('admin.deleted'), 'success', 8000, r.batch ? {
+          action: { label: t('trash.undo'), onClick: () => { restoreDeleted(r.batch).then(onRestored).catch((e) => toast(errorText(e), 'error', 7000)); } }
+        } : {});
         paintGrid();
         paintSummary();
+        paintTrash();
       } catch (e) {
         delBtn.disabled = false;
         toast(errorText(e), 'error', 6000);
@@ -270,13 +296,14 @@ function dashboard(data) {
 
   paintSummary();
   paintGrid();
+  paintTrash();
   root.replaceChildren(...[
     h('div', { class: 'adm-top' },
       h('div', null, h('h1', { class: 'adm-title' }, t('admin.title')), summary),
       h('div', { class: 'adm-top-actions' }, pricesBtn, createBtn)),
     h('div', { class: 'adm-sub' }, photoAppButton(), scanBtn, reportsBtn, settingsBtn, usersBtn, notifyBtn, archiveBtn, outBtn),
     warningsBox(data.warnings, () => openSettingsModal(), openReports),
-    dbWarn, grid, empty].filter(Boolean));          // replaceChildren(null) дописав би текст «null»
+    dbWarn, trashHost, grid, empty].filter(Boolean));          // replaceChildren(null) дописав би текст «null»
 }
 
 async function load() {
@@ -285,7 +312,7 @@ async function load() {
   const warnings = (overview.warnings || []).slice();
   // сайт оновлено, а файли Apps Script — ще ні: нові функції можуть не працювати
   if (serverOutdated(overview.version)) warnings.unshift({ code: 'OLD_SERVER', server: overview.version || '' });
-  return { albums: overview.albums, prices: p.prices, db: overview.db || null, warnings, reports: overview.reports || 0 };
+  return { albums: overview.albums, prices: p.prices, db: overview.db || null, warnings, reports: overview.reports || 0, trash: overview.trash || null };
 }
 
 async function boot() {

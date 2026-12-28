@@ -405,6 +405,8 @@ function apiCheckPayment_(req) {
  * (сервер був зайнятий, збій мережі), а клієнт не повернувся на сайт.
  */
 function payReconcile() {
+  // той самий запуск кожні 30 хвилин прибирає копії видаленого, старші за добу
+  try { trashPurge_(); } catch (e) { console.warn('Trash: ' + (e && e.message)); }
   if (!liqpayKeysSet_() || cardMode_() === 'off') return 'Оплата карткою вимкнена';
   var todo = [];
   readAll_(SHEETS.ORDERS).forEach(function (o) {

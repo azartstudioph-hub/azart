@@ -11,7 +11,7 @@
 var AZART = {
   // Версія сервера — дата РРРР.ММ.ДД. Та сама дата стоїть у assets/js/version.js: якщо сайт новіший,
   // адмінка нагадає оновити файли Apps Script (Розгорнути → Нова версія).
-  VERSION: '2026.12.28.2',
+  VERSION: '2026.12.28.3',
   TZ: 'Europe/Kiev',
   // Адреса сайту — для кнопок у Telegram і посилань у листах (можна змінити властивістю SITE_URL)
   SITE_URL: 'https://azartstudioph-hub.github.io/azart/',
@@ -78,7 +78,8 @@ var SHEETS = {
   BROADCASTS: 'Broadcasts',
   DELIVERIES: 'Deliveries',
   EVENTS: 'Events',
-  REPORTS: 'Reports'
+  REPORTS: 'Reports',
+  TRASH: 'Trash'
 };
 
 /**
@@ -174,6 +175,13 @@ SCHEMAS[SHEETS.EVENTS] = [
 // Звіти для адміністратора (сторінка адмінки): за період; seenAt — коли переглянуто
 SCHEMAS[SHEETS.REPORTS] = [
   ['id', 's'], ['at', 's'], ['from', 's'], ['to', 's'], ['data', 'j'], ['seenAt', 's']
+];
+// Нещодавно видалене (свято з усіма замовленнями або одне замовлення): зберігається TRASH_.KEEP_HOURS годин,
+// відновлюється кнопкою в адмінці (Archive.gs). batch — одне видалення; рядки кожного аркуша лежать у rows
+// порціями (JSON), info — назва, садочок, скільки замовлень (лише в першій порції).
+SCHEMAS[SHEETS.TRASH] = [
+  ['id', 's'], ['batch', 's'], ['at', 's'], ['kind', 's'], ['ref', 's'], ['info', 'j'],
+  ['sheet', 's'], ['count', 'n'], ['rows', 'j']
 ];
 SCHEMAS[SHEETS.GROUP_PHOTOS] = [
   ['id', 's'], ['kindergarten', 's'], ['groupKey', 's'],

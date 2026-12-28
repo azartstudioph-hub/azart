@@ -342,7 +342,7 @@ test('видалення бланка: підтвердження, замовл�
   await card(page, 'Для видалення').locator('.adm-ib-del').click();
   await page.waitForSelector('.modal');
   // скільки замовлень зникне — видно одразу, а кнопка називає їх кількість
-  assert.match(await page.locator('.modal-text').textContent(), /Бланк «Для видалення» і всі його замовлення \(1\) буде видалено назавжди/);
+  assert.match(await page.locator('.modal-text').textContent(), /Бланк «Для видалення» і всі його замовлення \(1\) буде видалено\. Відновити їх можна буде протягом 24 годин/);
   assert.match(await page.locator('.modal .btn-danger').textContent(), /Видалити разом із 1/);
   await page.click('.modal .btn-ghost');                     // «Скасувати»
   await page.waitForSelector('.modal', { state: 'detached' });

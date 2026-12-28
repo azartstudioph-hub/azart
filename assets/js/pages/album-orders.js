@@ -6,6 +6,7 @@ import { t, plural } from '../i18n.js';
 import { h, icon, params, buildUrl, initials, debounce, $ } from '../util.js';
 import { api, logout, isAdminLoggedIn, ApiError, errorText } from '../api.js';
 import { markButtons, settleOf } from '../admin/marks.js';
+import { offerUndo } from '../admin/trash.js';
 import { toast, confirmDialog } from '../modal.js';
 import { loadInto } from '../ui.js';
 import { formatMoney } from '../pricing.js';
@@ -102,6 +103,7 @@ async function load() {
 loadInto(box, load, ({ album, orders, admin }) => {
   // токен міг застаріти на сервері — тоді поводимось як із відвідувачем
   if (!admin) logout();
+  else offerUndo(() => location.reload());            // щойно видалили замовлення — «Повернути»
   titleEl.textContent = album.title;
   document.title = `${album.title} — AZART`;
 
