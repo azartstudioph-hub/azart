@@ -63,12 +63,13 @@ async function boot() {
 
 /** Прийом замовлень завершено — змінювати вже не можна. */
 function showEditClosed(edit) {
+  const issued = !!edit.order.issuedAt;
   titleEl.textContent = t('form.editTitle');
   app.replaceChildren(h('div', { class: 'container' },
     h('div', { class: 'state fedit-closed' },
       h('div', { class: 'state-ic' }, icon('lock', 26)),
       h('h2', null, t('form.editClosedTitle')),
-      h('p', null, t('form.editClosed')),
+      h('p', null, t(issued ? 'form.editIssued' : 'form.editClosed')),
       h('a', { class: 'btn btn-primary', href: orderHref(edit.key) }, t('form.editView')))));
 }
 
@@ -119,7 +120,8 @@ async function seedEditDraft(album, edit) {
 function start(album, prices, edit = null) {
   const portrait = isPortraitAlbum(album);
   const key = edit ? editDraftKey(album.id, groupFolderId, edit.order.id) : draftKey(album.id, groupFolderId);
-  const paidBefore = edit ? Number(edit.order.paidAmount) || 0 : 0;
+  // скільки вже сплачено: карткою й готівкою, яку відмітив фотограф
+  const paidBefore = edit ? Number(edit.order.received !== undefined ? edit.order.received : edit.order.paidAmount) || 0 : 0;
   const totalBefore = edit ? Number(edit.order.totalPrice) || 0 : 0;
   const defaultType = portrait ? TYPE_PORTRAIT : (album.types.length === 1 ? album.types[0] : '');
   const sessionAvailable = portrait && Number(prices.portretSessionPrice) > 0;
@@ -765,22 +767,23 @@ function start(album, prices, edit = null) {
     const viewBtn = h('a', { class: 'btn btn-primary', href: viewHref }, t('form.editView'));
     const admin = isAdminLoggedIn();
     const lines = [h('p', { class: 'osuccess-sum' }, t('form.editTotal', { sum: formatMoney(r.totalPrice) }))];
-    if (r.paidAmount > 0) lines.push(h('p', { class: 'osuccess-paid' }, t('form.editPaidLine', { sum: formatMoney(r.paidAmount) })));
+    const got = Number(r.received !== undefined ? r.received : r.paidAmount) || 0;      // сплачено карткою й готівкою
+    if (got > 0) lines.push(h('p', { class: 'osuccess-paid' }, t('form.editPaidLine', { sum: formatMoney(got) })));
     const note = (cls, ic, text) => h('div', { class: `osuccess-due ${cls}` }, icon(ic, 20), h('div', null, text));
     const finish = (extra) => openModal({
       title: t('form.editedTitle'), size: 'md', closable: false, className: 'osuccess',
       body: h('div', { class: 'osuccess-body' }, lines, extra), actions: [viewBtn]
     });
 
-    if (r.paidAmount > 0 && r.due < 0) {
+    if (got > 0 && r.due < 0) {
       finish(note('is-refund', 'undo', t('pay.refundNote', { sum: formatMoney(-r.due) })));
       return;
     }
-    if (r.paidAmount > 0 && r.due === 0) {
+    if (got > 0 && r.due === 0) {
       finish(note('is-ok', 'checkBold', t('pay.fullyPaid')));
       return;
     }
-    const extra = r.paidAmount > 0 && r.due > 0;
+    const extra = got > 0 && r.due > 0;
     const cashText = () => (extra ? t('pay.extraCashChosen', { sum: formatMoney(r.due) }) : t('pay.cashChosen'));
     if (extra) lines.push(h('p', { class: 'osuccess-extra' }, t('pay.extraDue', { sum: formatMoney(r.due) })));
     const card = !admin && !!(r.payments && r.payments.card);

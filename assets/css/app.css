@@ -1267,6 +1267,7 @@ a.adm-link { text-decoration: none; }
 .mk-issue { border-color: var(--blue); color: var(--accent); }
 :root[data-theme='dark'] .mk-cash { color: #5dd68a; }
 .mk-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 6px 5px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; background: var(--surface-2); }
+.mk-chip.no-undo { padding-right: 12px; }
 .mk-chip.is-cash { background: var(--green-soft); color: #15803d; }
 .mk-chip.is-refund { background: var(--amber-soft); color: var(--amber); }
 .mk-chip.is-issued { background: var(--blue-50); color: var(--accent); }

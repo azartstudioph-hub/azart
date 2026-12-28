@@ -170,6 +170,7 @@ function sideCard(order, admin, canSeeAll, album, ownerKey) {
   const comment = String(order.comment || '').replace(/<\/?p>/gi, '').trim();
   const fact = (label, value) => (value ? h('div', { class: 'ord-fact' }, h('div', { class: 'ord-label' }, label), h('div', { class: 'ord-val' }, value)) : null);
   const phone = canSeeAll && order.phone ? h('a', { href: 'tel:' + String(order.phone).replace(/[^\d+]/g, '') }, phoneText(order.phone)) : null;
+  const pay = canSeeAll ? payBlock(order, ownerKey) : null;
   return h('aside', { class: 'ord-card' },
     h('div', { class: 'ord-label' }, t('order.customer')),
     h('div', { class: 'ord-name' }, order.clientName || t('order.nameHidden')),
@@ -187,9 +188,9 @@ function sideCard(order, admin, canSeeAll, album, ownerKey) {
     canSeeAll ? h('div', { class: 'ord-total' },
       h('span', null, t('order.total')),
       h('b', null, money(order.totalPrice))) : null,
-    canSeeAll ? payBlock(order, ownerKey) : null,
+    pay,
     // фотограф під час видачі: «Отримано готівку» / «Повернуто» і «Видано»
-    admin ? h('div', { class: 'ord-marks' }, h('div', { class: 'ord-label' }, t('mk.title')), markButtons(order)) : null,
+    admin ? h('div', { class: 'ord-marks' }, h('div', { class: 'ord-label' }, t('mk.title')), markButtons(order, { onChange: () => pay && pay.repaint() })) : null,
     editBlock(order, album, ownerKey),
     order.photosLink ? h('a', { class: 'btn btn-primary ord-photos', href: order.photosLink }, icon('image', 18), h('span', null, t('order.photosLink'))) : null,
     order.isFullSession ? h('div', { class: 'ord-session' }, icon('camera', 18), h('span', null, t('order.fullSession'))) : null,
@@ -200,7 +201,7 @@ function sideCard(order, admin, canSeeAll, album, ownerKey) {
 
 /** Оновлює стан оплати замовлення з відповіді сервера (choosePayment / checkPayment). */
 function applyPay(order, r) {
-  ['paid', 'paidAmount', 'due', 'dueMethod', 'payments'].forEach((k) => { if (r[k] !== undefined) order[k] = r[k]; });
+  ['paid', 'paidAmount', 'received', 'due', 'dueMethod', 'payments'].forEach((k) => { if (r[k] !== undefined) order[k] = r[k]; });
   if (r.method !== undefined) order.payMethod = r.method;
 }
 
@@ -218,7 +219,10 @@ function payBlock(order, ownerKey) {
     if (order.paid) parts.push(h('div', { class: 'paid-badge paid-badge-lg' }, icon('checkBold', 18), h('span', null, t('pay.paid'))));
     else if (paidAmount > 0) parts.push(h('div', { class: 'ord-pay-line' }, h('span', null, t('pay.paidPart')), h('b', null, money(paidAmount))));
     // обрана оплата готівкою — видно і батькам, і фотографу
-    else if (order.payMethod === 'cash') parts.push(h('div', { class: 'ord-cash' }, icon('cash', 18), h('span', null, t('order.cashMark'))));
+    else if (order.payMethod === 'cash' && !order.cashAt) parts.push(h('div', { class: 'ord-cash' }, icon('cash', 18), h('span', null, t('order.cashMark'))));
+    // фотограф уже відмітив готівку (йому самому ці відмітки видно нижче, у «Видачі»)
+    const cashIn = order.admin ? 0 : Number(order.cashAmount) || 0;
+    if (cashIn) parts.push(h('div', { class: 'ord-pay-line ord-pay-cash' }, h('span', null, t(cashIn > 0 ? 'pay.cashPart' : 'pay.cashBack')), h('b', null, money(Math.abs(cashIn)))));
     if (due > 0) {
       const cash = order.dueMethod === 'cash';
       parts.push(h('div', { class: 'ord-due is-extra' + (cash ? ' is-cash' : '') }, icon(cash ? 'cash' : 'info', 20),

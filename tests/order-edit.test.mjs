@@ -169,3 +169,91 @@ test('повтор того самого запиту не дублює пози
   assert.equal(second.duplicate, true);
   assert.equal(get().order.items.length, 2);
 });
+
+// --- готівка, яку вже відмітив фотограф -------------------------------------------------
+
+test('отримано готівку → клієнт додав фото: видно доплату, друга відмітка — лише на різницю', () => {
+  const { call, token, update, get, order } = setup();
+  const mark = (p) => { const r = call('adminOrderMark', { token, id: order.id, ...p }); assert.ok(r.ok, JSON.stringify(r.error)); return r.data; };
+  assert.equal(order.totalPrice, 120);
+  mark({ cash: true, amount: 120 });
+  let o = get().order;
+  assert.deepEqual([o.settle, o.due, o.received, o.paid, o.payments.card], [0, 0, 120, false, false], 'розраховано — платити карткою нічого');
+  assert.equal(o.canEdit, true, 'фото ще не видано — змінювати можна');
+
+  const r = update([item('6040.JPG', 5)]).data;
+  assert.deepEqual([r.totalPrice, r.received, r.due, r.paidAmount], [300, 120, 180, 0]);
+  o = get().order;
+  assert.deepEqual([o.settle, o.due, o.payments.card], [180, 180, true]);
+  // клієнт обрав доплатити готівкою
+  assert.equal(call('choosePayment', { id: order.id, key: order.secret, method: 'cash' }).data.dueMethod, 'cash');
+
+  const m = mark({ cash: true, amount: 180 });
+  assert.equal(m.changed, false);
+  assert.deepEqual([m.order.settle, m.order.due, m.order.cashAmount, m.order.dueMethod], [0, 0, 300, '']);
+  assert.deepEqual(m.order.cashLog.map((c) => c.amount), [120, 180]);
+  // повтор тієї самої відмітки нічого не додає
+  assert.equal(mark({ cash: true }).order.cashAmount, 300);
+  // скасування прибирає лише останню
+  const u = mark({ cash: false }).order;
+  assert.deepEqual([u.cashAmount, u.settle, u.cashLog.length], [120, 180, 1]);
+  assert.deepEqual([mark({ cash: false }).order.cashAt, get().order.settle], ['', 300]);
+});
+
+test('отримано готівку → клієнт прибрав фото: повернути різницю', () => {
+  const { call, token, update, get, order } = setup();
+  call('adminOrderMark', { token, id: order.id, cash: true });
+  assert.equal(update([item('6040.JPG', 1)]).data.due, -60);
+  assert.equal(get().order.settle, -60);
+  const o = call('adminOrderMark', { token, id: order.id, cash: true, amount: -60 }).data.order;
+  assert.deepEqual([o.settle, o.cashAmount], [0, 60]);
+});
+
+test('отримано готівку → доплата карткою лише на різницю; картка й готівка складаються', () => {
+  const { call, token, update, get, order, payCard } = setup();
+  call('adminOrderMark', { token, id: order.id, cash: true });
+  update([item('6040.JPG', 5)]);
+  assert.equal(payCard().amount, 180);
+  const o = get().order;
+  assert.deepEqual([o.paid, o.paidAmount, o.received, o.due, o.settle], [true, 180, 300, 0, 0]);
+});
+
+test('сума на кнопці застаріла (клієнт щойно змінив замовлення): відмітку не записано, показано нову суму', () => {
+  const { call, token, update, order } = setup();
+  update([item('6040.JPG', 5)]);
+  const r = call('adminOrderMark', { token, id: order.id, cash: true, amount: 120 }).data;
+  assert.equal(r.changed, true);
+  assert.deepEqual([r.order.settle, r.order.cashAt], [300, '']);
+});
+
+test('видане замовлення клієнт не змінює, фотограф — може; скасували «Видано» — знову можна', () => {
+  const { call, token, update, get, order, albums } = setup();
+  call('adminOrderMark', { token, id: order.id, issued: true });
+  assert.equal(get().order.canEdit, false);
+  const r = update([item('6040.JPG', 5)]);
+  assert.equal(r.error.code, 'CLOSED');
+  assert.match(r.error.message, /вже видано|уже видано/);
+  assert.equal(get().order.totalPrice, 120);
+  const byAdmin = call('updateOrder', { token, id: order.id, order: { albumId: albums.a2.id, clientName: 'Зміна Тестова', phone: '0501234567', items: [item('6040.JPG', 3)] } });
+  assert.equal(byAdmin.data.totalPrice, 180);
+  call('adminOrderMark', { token, id: order.id, issued: false });
+  assert.equal(get().order.canEdit, true);
+});
+
+test('відмітка про готівку, поставлена до оновлення (без журналу), враховується; звіт рахує кожну відмітку за її датою', () => {
+  const { gas, call, token, update, get, order } = setup();
+  gas.run('withLock_', () => {
+    const row = gas.run('readAll_', 'Orders').find((x) => x.id === order.id);
+    row.cashAt = gas.run('iso_'); row.cashAmount = 120;
+    gas.run('writeRow_', 'Orders', row);
+  });
+  const day1 = gas.run('todayKyiv_');
+  assert.equal(get().order.settle, 0);
+  update([item('6040.JPG', 5)]);
+  assert.equal(get().order.settle, 180);
+  gas.advance(86400000);
+  const day2 = gas.run('todayKyiv_');
+  call('adminOrderMark', { token, id: order.id, cash: true });
+  const rep = (d) => call('adminReports', { token, from: d, to: d }).data.report.cash;
+  assert.deepEqual([rep(day1).sum, rep(day2).sum], [120, 180], 'без подвійного обліку');
+});

@@ -24,19 +24,20 @@ function orderEditLink_(o) {
 function orderBrief_(o, albums, photos, archived, cardOn) {
   var a = albums[o.albumId] || {};
   var st = payState_(o);
-  var open = !archived && !!albums[o.albumId] && isOpenFor_(a, o.groupName);    // у групи може бути своя дата
+  // у групи може бути своя дата; видане замовлення клієнт уже не змінює
+  var open = !archived && !!albums[o.albumId] && canEditOrder_(a, false, o);
   return {
     id: o.id, createdAt: o.createdAt, link: orderLink_(o),
     albumTitle: a.title || '', kindergarten: a.kindergarten || '', albumId: o.albumId,
     clientName: o.clientName, groupName: o.groupName,
     totalPhotos: Number(o.totalPhotos) || 0, totalPrice: Number(o.totalPrice) || 0,
     isFullSession: !!o.isFullSession, status: o.status || '',
-    paid: st.paid, paidAmount: st.paidAmount, due: st.due, dueMethod: st.dueMethod, payMethod: o.payMethod || '',
+    paid: st.paid, paidAmount: st.paidAmount, received: st.received, due: st.due, dueMethod: st.dueMethod, payMethod: o.payMethod || '',
     photosLink: photos[o.id] || '', archived: !!archived, byPhone: !o.userId,
     // оплатити карткою прямо зі списку (кабінет): ще не оплачено або є доплата
     canPay: !!cardOn && !archived && toPay_(o) > 0, key: o.secret || '',
     // видача (бачить фотограф у картці клієнта): що лишилось розрахувати, отримано готівку, видано
-    settle: settleOf_(o), cashAt: o.cashAt || '', cashAmount: Number(o.cashAmount) || 0, issuedAt: o.issuedAt || '',
+    settle: settleOf_(o), cashAt: o.cashAt || '', cashAmount: cashSum_(o), cashLog: cashLog_(o), issuedAt: o.issuedAt || '',
     // поки бланк відкритий, замовлення можна змінити прямо зі списку
     editLink: open ? orderEditLink_(o) : ''
   };

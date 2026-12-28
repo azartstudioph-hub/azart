@@ -70,22 +70,46 @@ function paidSum_(o) {
   return a > 0 ? a : (Number(o.totalPrice) || 0);
 }
 
+/** Відмітки фотографа про готівку: [{ at, amount }] (amount < 0 — повернуто клієнту). */
+function cashLog_(o) {
+  if (!o.cashAt) return [];
+  var list = (Array.isArray(o.cashLog) ? o.cashLog : []).filter(function (c) { return c && c.at && isFinite(Number(c.amount)); })
+    .map(function (c) { return { at: String(c.at), amount: Number(c.amount) }; });
+  // відмітку поставлено до появи списку — вона одна
+  return list.length ? list : [{ at: String(o.cashAt), amount: Number(o.cashAmount) || 0 }];
+}
+
+/** Скільки готівки отримано разом (мінус повернуте). */
+function cashSum_(o) {
+  return money2_(cashLog_(o).reduce(function (s, c) { return s + c.amount; }, 0));
+}
+
+/** Скільки клієнт уже сплатив: карткою й готівкою. */
+function received_(o) { return money2_(paidSum_(o) + cashSum_(o)); }
+
+/** Чи вже був хоч один розрахунок (картка або відмічена готівка) — далі йдеться лише про різницю. */
+function wasPaid_(o) { return o.payStatus === 'paid' || !!o.cashAt; }
+
 /** Різниця після змін оплаченого замовлення: > 0 — доплата, < 0 — повернути клієнту, 0 — розраховано. */
 function dueOf_(o) {
-  return o.payStatus === 'paid' ? money2_((Number(o.totalPrice) || 0) - paidSum_(o)) : 0;
+  return wasPaid_(o) ? money2_((Number(o.totalPrice) || 0) - received_(o)) : 0;
 }
 
 /** Скільки можна оплатити карткою зараз: усе замовлення або лише доплату. */
 function toPay_(o) {
-  return o.payStatus === 'paid' ? Math.max(0, dueOf_(o)) : (Number(o.totalPrice) || 0);
+  return wasPaid_(o) ? Math.max(0, dueOf_(o)) : (Number(o.totalPrice) || 0);
 }
 
-/** Стан оплати для сторінок: paid — оплачено повністю (доплати немає). */
+/**
+ * Стан оплати для сторінок: paid — оплачено карткою й доплати немає (напис «Оплачено», зокрема у друці);
+ * paidAmount — лише карткою, received — карткою й готівкою разом.
+ */
 function payState_(o) {
   var due = dueOf_(o);
   return {
     paid: o.payStatus === 'paid' && due <= 0,
     paidAmount: paidSum_(o),
+    received: received_(o),
     due: due,
     dueMethod: due > 0 ? String(o.dueMethod || '') : ''
   };
@@ -265,7 +289,7 @@ function paymentOut_(order) {
     method: order.payMethod || '',
     paid: st.paid,
     paidAt: order.payStatus === 'paid' ? order.paidAt : '',
-    paidAmount: st.paidAmount, due: st.due, dueMethod: st.dueMethod,
+    paidAmount: st.paidAmount, received: st.received, due: st.due, dueMethod: st.dueMethod,
     total: Number(order.totalPrice) || 0,
     payments: paymentsInfo_(order)
   };
@@ -287,7 +311,7 @@ function apiChoosePayment_(req) {
 
   return withLock_(function () {
     var order = orderForOwner_(req);
-    var extra = order.payStatus === 'paid';          // замовлення вже оплачене — йдеться про доплату після змін
+    var extra = wasPaid_(order);                     // замовлення вже оплачене — йдеться про доплату після змін
     if (toPay_(order) <= 0) return paymentOut_(order);
 
     if (method === 'cash') {
