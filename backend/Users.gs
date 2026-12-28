@@ -225,7 +225,11 @@ function groupCount_(kindergarten) {
 function assertFree_(users, field, value, exceptId, code, message) {
   if (!value) return;
   var taken = users.some(function (x) { return x[field] === value && x.id !== exceptId; });
-  if (taken) fail_(code, message);
+  if (taken) {
+    // відповідь «вже зареєстровано» дозволяє перевіряти, чиї номери є в базі — обмежуємо частоту
+    if (!rateLimit_('utaken', 30, 3600)) fail_('TOO_MANY', 'Забагато спроб. Спробуйте за годину.');
+    fail_(code, message);
+  }
 }
 
 function loginReply_(u, extra) {
@@ -416,10 +420,18 @@ function apiUserResetRequest_(req) {
   var email = normEmail_(req.email);
   if (!email) fail_('BAD_EMAIL', 'Перевірте адресу електронної пошти');
   if (!rateLimit_('ureset:' + email, 3, 3600)) fail_('TOO_MANY', 'Код уже надіслано. Перевірте пошту (і «Спам») або спробуйте за годину.');
-  if (!rateLimit_('ureset', 60, 3600)) fail_('TOO_MANY', 'Забагато запитів. Спробуйте за годину.');
+  if (!rateLimit_('uresetd:' + email, 5, 86400)) fail_('TOO_MANY', 'Сьогодні на цю пошту вже надіслано кілька кодів. Перевірте пошту (і «Спам») або спробуйте завтра.');
+  if (!rateLimit_('ureset', 30, 3600)) fail_('TOO_MANY', 'Забагато запитів. Спробуйте за годину.');
   var u = findUser_('email', email);
   // Відповідь однакова, є такий акаунт чи ні: так не можна дізнатися, чия пошта зареєстрована.
   if (!u || u.status === 'blocked') return { sent: true };
+  // Пошту не підтверджено (її вписали при реєстрації без перевірки — можливо, чужу): на такі адреси
+  // не більше 2 листів на добу й не більше 15 на добу загалом. Так ніхто не розсилатиме листи на чужі
+  // адреси від імені студії й не вичерпає денний ліміт листів, потрібний батькам і вам.
+  if (!u.emailVerified && (!rateLimit_('uresetu:' + email, 2, 86400) || !rateLimit_('uresetu', 15, 86400))) {
+    logEvent_('warn', 'mail', 'Обмежено коди відновлення на непідтверджену пошту', 'Багато запитів коду на адреси, які ніхто не підтверджував.', '');
+    return { sent: true };
+  }
   var rnd = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, Utilities.getUuid());
   var code = String(100000 + (((rnd[0] + 256) % 256) * 65536 + ((rnd[1] + 256) % 256) * 256 + (rnd[2] + 256) % 256) % 900000);
   withLock_(function () {

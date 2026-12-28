@@ -52,7 +52,7 @@ function fact(label, value) {
   return value ? h('div', { class: 'cl-fact' }, h('span', null, label), h('b', null, value)) : null;
 }
 
-function render({ client: c, orders, totals }) {
+function render({ client: c, orders, phoneOrders = [], totals }) {
   const phone = c.phone ? h('a', { href: 'tel:' + c.phone }, phoneLabel(c.phone)) : null;
   const call = c.phone ? h('a', { class: 'btn btn-primary btn-sm', href: 'tel:' + c.phone }, icon('phone', 16), h('span', null, t('cl.call'))) : null;
   app.replaceChildren(h('div', { class: 'container cl-wrap' },
@@ -77,5 +77,10 @@ function render({ client: c, orders, totals }) {
     h('section', { class: 'acc-box acc-orders' },
       h('div', { class: 'acc-box-head' }, h('h2', null, t('cl.orders'))),
       orders.length ? h('div', { class: 'acc-order-list' }, orders.map((o) => orderRow(o, { admin: true, owner: c.name })))
-        : h('p', { class: 'acc-orders-empty' }, t('cl.noOrders')))));
+        : h('p', { class: 'acc-orders-empty' }, t('cl.noOrders'))),
+    // замовлення без акаунта з тим самим номером: номер не підтверджено — фотограф звіряє ім'я
+    phoneOrders.length ? h('section', { class: 'acc-box acc-orders cl-phone-orders' },
+      h('div', { class: 'acc-box-head' }, h('h2', null, t('cl.phoneOrders'))),
+      h('p', { class: 'note note-warn cl-phone-note' }, icon('info', 18), h('span', null, t('cl.phoneOrdersHint'))),
+      h('div', { class: 'acc-order-list' }, phoneOrders.map((o) => orderRow(o, { admin: true, owner: c.name })))) : null));
 }

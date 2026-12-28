@@ -271,10 +271,10 @@ test('багато отримувачів — доставка окремим з
   album({ title: 'Великий' });
   assert.equal(inbox(many[0]).unread, 1, 'у скриньці одразу');
   assert.equal(g.mails.length, sent, 'листи ще не пішли');
-  assert.deepEqual(g.triggers.map((t) => t.getHandlerFunction()).sort(), ['dailyNotifications', 'deliverPending']);
+  assert.deepEqual(g.triggers.map((t) => t.getHandlerFunction()).sort(), ['dailyNotifications', 'deliverPending', 'payReconcile']);
   g.run('deliverPending');
   assert.equal(g.mails.length, sent + 12);
-  assert.deepEqual(g.triggers.map((t) => t.getHandlerFunction()), ['dailyNotifications'], 'разовий тригер прибрано');
+  assert.deepEqual(g.triggers.map((t) => t.getHandlerFunction()).sort(), ['dailyNotifications', 'payReconcile'], 'разовий тригер прибрано');
   g.run('deliverPending');
   assert.equal(g.mails.length, sent + 12, 'вдруге не надсилає');
 });

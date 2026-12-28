@@ -74,7 +74,8 @@ var SHEETS = {
   NOTIFS: 'Notifications',
   PUSH: 'PushSubs',
   BROADCASTS: 'Broadcasts',
-  DELIVERIES: 'Deliveries'
+  DELIVERIES: 'Deliveries',
+  EVENTS: 'Events'
 };
 
 /**
@@ -107,7 +108,12 @@ SCHEMAS[SHEETS.ORDERS] = [
   ['payPending', 'n'], ['dueMethod', 's'], ['editedAt', 's'],
   // requestId — ідентифікатор спроби оформлення з браузера: повтор (після перезавантаження сторінки
   // чи обриву зв'язку) повертає вже створене замовлення замість другого
-  ['requestId', 's']
+  ['requestId', 's'],
+  // усі спроби оплати карткою: [{ ref, amount, at, done, payId, dead, refunded }] — зараховується будь-яка,
+  // навіть якщо клієнт відкрив оплату двічі й заплатив у першій вкладці
+  ['payAttempts', 'j'],
+  // ціни на момент оформлення: зміна замовлення рахується за ними, а не за новими цінами
+  ['priceSnap', 'j']
 ];
 SCHEMAS[SHEETS.ITEMS] = [
   ['id', 's'], ['orderId', 's'],
@@ -148,6 +154,11 @@ SCHEMAS[SHEETS.DELIVERIES] = [
   ['groupName', 's'], ['folderId', 's'], ['folderName', 's'], ['count', 'n'], ['createdAt', 's'],
   ['sentAt', 's'], ['notified', 'n'], ['openedAt', 's'], ['opens', 'n'], ['status', 's']
 ];
+// Журнал подій для адміністратора: збої (оплата, пошта, Telegram, фонові запуски) і важливі події.
+// level — 'error' | 'warn' | 'info'; kind — звідки (pay, mail, tg, push, daily, api, db); ref — замовлення тощо.
+SCHEMAS[SHEETS.EVENTS] = [
+  ['id', 's'], ['at', 's'], ['level', 's'], ['kind', 's'], ['title', 's'], ['details', 's'], ['ref', 's']
+];
 SCHEMAS[SHEETS.GROUP_PHOTOS] = [
   ['id', 's'], ['kindergarten', 's'], ['groupKey', 's'],
   ['photoUrl', 's'], ['updatedAt', 's']
@@ -169,8 +180,9 @@ var PRICE_DEFAULTS = {
 
 /** Налаштування (аркуш Settings) та значення за замовчуванням. */
 var SETTINGS_DEFAULTS = {
-  // full - показувати ім'я як є; short - "Прізвище І." у публічному списку
-  publicNameMode: 'full',
+  // як стороннім показувати чужі замовлення: short — «Прізвище І.»; hidden — без імен, лише кількість.
+  // Повні імена бачать лише адміністратор і власник замовлення (колишнє значення 'full' діє як 'short').
+  publicNameMode: 'short',
   // yes - сервер приймає замовлення і після кінцевої дати бланка (за замовчуванням - ні)
   acceptAfterDeadline: 'no',
   // оплата карткою через LiqPay: off - вимкнено; test - тестовий режим (гроші не списуються); on - справжні оплати

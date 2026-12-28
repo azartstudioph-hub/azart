@@ -142,10 +142,11 @@ test('«Приховати мої замовлення»: інші не бача
 
   assert.equal(ok(call('userMe', { utoken: a.token })).user.hideOrders, false, 'за замовчуванням вимкнено');
   assert.equal(ok(call('userPrivacy', { utoken: a.token, hideOrders: true })).user.hideOrders, true);
-  assert.deepEqual(names({}), ['Мама Б'], 'гість');
-  assert.deepEqual(names({ utoken: b.token }), ['Мама Б'], 'інші батьки');
+  // стороннім — скорочені імена
+  assert.deepEqual(names({}), ['Мама Б.'], 'гість');
+  assert.deepEqual(names({ utoken: b.token }), ['Мама Б'], 'інші батьки (Мама Б бачить своє повністю)');
   const mine = ok(call('listOrders', { albumId, utoken: a.token })).orders.filter((o) => o.clientName.startsWith('Мама'));
-  assert.deepEqual(mine.map((o) => [o.clientName, !!o.mine, !!o.hidden]).sort(), [['Мама А', true, true], ['Мама Б', false, false]]);
+  assert.deepEqual(mine.map((o) => [o.clientName, !!o.mine, !!o.hidden]).sort(), [['Мама А', true, true], ['Мама Б.', false, false]]);
   assert.deepEqual(names({ token }), ['Мама А', 'Мама А (без входу)', 'Мама Б'], 'адміністратор');
 
   // сторінка замовлення: іншим — «не знайдено», власнику (акаунт або ключ) і адміністратору — так

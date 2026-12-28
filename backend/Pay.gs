@@ -9,7 +9,11 @@
  *     (server_url → doPost) і повертає клієнта на сторінку замовлення (result_url).
  *  3. Сторінка замовлення додатково питає checkPayment: сервер сам запитує статус у LiqPay.
  *     Тож оплата позначиться, навіть якщо повідомлення від LiqPay загубилось.
- *  4. Клієнт змінив оплачене замовлення (поки бланк відкритий): payAmount — скільки вже сплачено.
+ *  4. Кожна спроба оплати запам'ятовується (payAttempts). Зараховується будь-яка з них: клієнт міг відкрити
+ *     оплату двічі (дві вкладки, телефон і QR, кнопка «Назад») і заплатити в першій.
+ *  5. Звірка (payReconcile, кожні 30 хвилин): незавершені спроби за останні дні сервер сам перевіряє в LiqPay —
+ *     на випадок, якщо повідомлення від LiqPay загубилось, а клієнт не повернувся на сайт.
+ *  6. Клієнт змінив оплачене замовлення (поки бланк відкритий): payAmount — скільки вже сплачено.
  *     Сума зросла — доплата карткою (той самий шлях, лише на різницю) або готівкою при отриманні (dueMethod).
  *     Сума зменшилась — різницю повертають при отриманні фото; це видно на сторінці замовлення та в бланку.
  *
@@ -18,6 +22,10 @@
  */
 
 var LIQPAY_ = {
+  MAX_ATTEMPTS: 12,          // скільки останніх спроб оплати пам'ятати в замовленні
+  CHECK_DAYS: 5,             // незавершені спроби, молодші за стільки днів, перевіряє звірка
+  DEAD_AFTER_H: 48,          // спроба без оплати, старша за стільки годин, — більше не перевіряється
+  RECONCILE_MAX: 40,         // запитів до LiqPay за один запуск звірки
   BASE: 'https://www.liqpay.ua',
   CHECKOUT: '/api/3/checkout',
   REQUEST: '/api/request',
@@ -105,11 +113,30 @@ function liqpayVerify_(data, signature) {
   try { return liqpayDecode_(data); } catch (e) { return null; }
 }
 
-/** Адреса цього веб-застосунку (/exec), куди LiqPay надсилає результат оплати. */
+/**
+ * Адреса цього веб-застосунку (/exec), куди LiqPay надсилає результат оплати.
+ * Задається явно: властивість LIQPAY_SERVER_URL (адмінка записує її сама — адресу з config.js сайту).
+ * Автоматична адреса Apps Script може вказувати на інше розгортання, тому лише як запасний варіант.
+ */
 function liqpayServerUrl_() {
   var fixed = prop_(PROPS.LIQPAY_SERVER_URL);
   if (fixed) return fixed;
-  try { return ScriptApp.getService().getUrl() || ''; } catch (e) { return ''; }
+  var auto = '';
+  try { auto = ScriptApp.getService().getUrl() || ''; } catch (e) { auto = ''; }
+  return /\/exec$/.test(auto) ? auto : '';
+}
+
+/** Адреса сервера з config.js сайту (адмінка передає її): https://script.google.com/macros/s/…/exec */
+function cleanExecUrl_(url) {
+  url = String(url || '').trim();
+  return /^https:\/\/script\.google\.com\/(a\/[\w.-]+\/)?macros\/s\/[\w-]{20,}\/exec$/.test(url) ? url : '';
+}
+
+/** Запам'ятати адресу сервера для повідомлень LiqPay (адміністратор відкрив адмінку). */
+function rememberServerUrl_(url) {
+  var clean = cleanExecUrl_(url);
+  if (clean && prop_(PROPS.LIQPAY_SERVER_URL) !== clean) setProp_(PROPS.LIQPAY_SERVER_URL, clean);
+  return clean;
 }
 
 /** Адреса повернення клієнта: лише сторінка замовлення сайту (https або локальна розробка). */
@@ -150,37 +177,86 @@ function payRefOrderId_(ref) {
 }
 
 /**
- * Застосовує відповідь LiqPay (з перевіреним підписом) до замовлення.
+ * Усі спроби оплати замовлення: [{ ref, amount, at, done, payId, dead, refunded }].
+ * Замовлення, створені до появи списку, мають лише останню спробу (payRef / payPending) — вона теж тут.
+ */
+function payAttempts_(o) {
+  var list = (Array.isArray(o.payAttempts) ? o.payAttempts : []).filter(function (a) { return a && a.ref; })
+    .map(function (a) { var c = {}; for (var k in a) c[k] = a[k]; return c; });
+  if (o.payRef && !list.some(function (a) { return a.ref === String(o.payRef); })) {
+    var pend = Number(o.payPending) || 0;
+    var amount = pend > 0 ? pend : (o.payStatus === 'paid' ? 0 : (Number(o.totalPrice) || 0));
+    list.push({ ref: String(o.payRef), amount: amount, at: '', done: !(amount > 0) });
+  }
+  return list;
+}
+
+/** Незавершені спроби, які ще варто перевіряти в LiqPay (новіші — першими). */
+function openAttempts_(o) {
+  var minAt = iso_(new Date(Date.now() - LIQPAY_.CHECK_DAYS * 86400000));
+  var fallbackAt = String(o.editedAt || o.createdAt || '');
+  return payAttempts_(o).filter(function (a) {
+    return !a.done && !a.dead && Number(a.amount) > 0 && String(a.at || fallbackAt) >= minAt;
+  }).sort(function (a, b) { return String(b.at || '') < String(a.at || '') ? -1 : 1; });
+}
+
+/**
+ * Застосовує відповідь LiqPay (з перевіреним підписом або з HTTPS-запиту статусу) до замовлення.
+ * Зараховується будь-яка спроба оплати цього замовлення, але кожна — лише один раз.
  * Повертає true, якщо замовлення змінилось.
  */
 function applyLiqpay_(order, d) {
-  if (!d || String(d.order_id || '') !== String(order.payRef || '')) return false;
+  var ref = String((d && d.order_id) || '');
+  if (!ref) return false;
+  var list = payAttempts_(order);
+  var att = null;
+  list.forEach(function (a) { if (a.ref === ref) att = a; });
+  if (!att) return false;
   var status = String(d.status || '');
   var test = cardMode_() === 'test';
   var paid = LIQPAY_.PAID.indexOf(status) >= 0 || (test && status === 'sandbox');
   var refunded = LIQPAY_.REFUNDED.indexOf(status) >= 0;
   if (paid) {
+    if (att.done) return false;                       // цю спробу вже зараховано
     // сума та валюта мають збігатися з тим, що порахував сервер, коли готував цей платіж
     if (String(d.currency || '').toUpperCase() !== 'UAH') return false;
-    var expect = Number(order.payPending) || 0;
-    // платіж, розпочатий до появи змін замовлення: чекаємо всю суму
-    if (!(expect > 0)) expect = order.payStatus === 'paid' ? 0 : (Number(order.totalPrice) || 0);
-    if (!(expect > 0)) return false;                 // цей платіж уже зараховано
+    var expect = Number(att.amount) || 0;
+    if (!(expect > 0)) return false;
     if (Math.abs(Number(d.amount) - expect) > 0.009) return false;
-    order.payAmount = money2_(paidSum_(order) + expect);
+    var before = paidSum_(order);
+    att.done = true;
+    att.payId = str_(d.payment_id, 40);
+    att.paidAt = iso_();
+    order.payAmount = money2_(before + expect);
     order.payStatus = 'paid';
     order.payMethod = 'card';
-    order.paidAt = iso_();
-    order.payId = str_(d.payment_id, 40);
-    order.payPending = 0;
+    order.paidAt = att.paidAt;
+    order.payId = att.payId;
+    if (String(order.payRef) === ref) order.payPending = 0;
     if (dueOf_(order) <= 0) order.dueMethod = '';
+    order.payAttempts = trimAttempts_(list);
     return true;
   }
-  if (refunded && order.payStatus === 'paid') {
-    order.payStatus = 'refunded';
+  if (refunded && att.done && !att.refunded) {
+    att.refunded = true;
+    var left = money2_(paidSum_(order) - (Number(att.amount) || 0));
+    if (left > 0) order.payAmount = left;
+    else { order.payStatus = 'refunded'; order.payAmount = 0; }
+    order.payAttempts = trimAttempts_(list);
+    return true;
+  }
+  // невдала чи давня незавершена спроба — більше не перевіряємо
+  if (!att.done && !att.dead && (status === 'failure' || status === 'error' || status === 'reversed') &&
+      Date.now() - (Date.parse(att.at || '') || 0) > LIQPAY_.DEAD_AFTER_H * 3600000) {
+    att.dead = true;
+    order.payAttempts = trimAttempts_(list);
     return true;
   }
   return false;
+}
+
+function trimAttempts_(list) {
+  return list.length > LIQPAY_.MAX_ATTEMPTS ? list.slice(list.length - LIQPAY_.MAX_ATTEMPTS) : list;
 }
 
 function paymentOut_(order) {
@@ -235,7 +311,8 @@ function apiChoosePayment_(req) {
     if (kg && title.toLowerCase().indexOf(kg.toLowerCase()) >= 0) kg = '';
     var desc = (extra ? 'Доплата за фотопослуги: ' : 'За фотопослуги: ') +
       [shortNum_(kg, 'с'), title, shortNum_(order.groupName, 'г'), order.clientName].filter(Boolean).join(', ');
-    var ref = order.id + '_' + Date.now().toString(36);
+    // номер спроби унікальний навіть для двох вкладок в одну мить
+    var ref = order.id + '_' + Date.now().toString(36) + Utilities.getUuid().replace(/-/g, '').slice(0, 4);
     var params = {
       version: 3,
       public_key: prop_(PROPS.LIQPAY_PUBLIC_KEY),
@@ -252,6 +329,10 @@ function apiChoosePayment_(req) {
     if (mode === 'test') params.sandbox = 1;
 
     if (!extra) order.payMethod = 'card';
+    // кожна спроба — у списку: оплата в будь-якій відкритій вкладці зарахується
+    var attempts = payAttempts_(order);
+    attempts.push({ ref: ref, amount: params.amount, at: iso_() });
+    order.payAttempts = trimAttempts_(attempts);
     order.payRef = ref;
     order.payPending = params.amount;                // саме цю суму чекаємо від LiqPay за цим платежем
     writeRow_(SHEETS.ORDERS, order);
@@ -264,30 +345,72 @@ function apiChoosePayment_(req) {
 }
 
 /**
- * Перевірка оплати після повернення зі сторінки LiqPay: сервер сам питає статус у LiqPay.
+ * Перевірка оплати після повернення зі сторінки LiqPay: сервер сам питає статус у LiqPay —
+ * про всі незавершені спроби цього замовлення (клієнт міг заплатити в іншій вкладці).
  *   { id, key }
  */
 function apiCheckPayment_(req) {
   var order = orderForOwner_(req);
-  // є розпочата й ще не зарахована оплата (перша або доплата після змін)?
-  var pending = !!order.payRef && (Number(order.payPending) > 0 || order.payStatus !== 'paid');
-  if (!pending || !liqpayKeysSet_()) return paymentOut_(order);
+  var open = openAttempts_(order).slice(0, 3);
+  if (!open.length || !liqpayKeysSet_()) return paymentOut_(order);
   if (!rateLimit_('paycheck:' + order.id, 20, 60)) return paymentOut_(order);
 
-  var d = liqpayStatus_(order.payRef);
+  var answers = open.map(function (a) { return liqpayStatus_(a.ref); }).filter(Boolean);
   var out;
-  if (d) {
+  if (answers.length) {
     out = withLock_(function () {
       var fresh = findOrderRow_(order.id);
-      if (fresh && applyLiqpay_(fresh, d)) writeRow_(SHEETS.ORDERS, fresh);
-      return paymentOut_(fresh || order);
+      if (!fresh) return paymentOut_(order);
+      var changed = false;
+      answers.forEach(function (d) { if (applyLiqpay_(fresh, d)) changed = true; });
+      if (changed) writeRow_(SHEETS.ORDERS, fresh);
+      return paymentOut_(fresh);
     });
   } else {
     out = paymentOut_(order);
   }
-  // для повідомлення клієнту: оплата ще обробляється чи не пройшла
-  out.liqpayStatus = d ? String(d.status || '') : '';
+  // для повідомлення клієнту: оплата ще обробляється чи не пройшла (за останньою спробою)
+  var last = answers.filter(function (d) { return d.order_id === open[0].ref; })[0];
+  out.liqpayStatus = last ? String(last.status || '') : '';
   return out;
+}
+
+/**
+ * Звірка оплат (тригер кожні 30 хвилин і щоденний запуск): незавершені спроби оплати за останні дні
+ * сервер перевіряє в LiqPay. Так оплата зарахується, навіть якщо повідомлення від LiqPay загубилось
+ * (сервер був зайнятий, збій мережі), а клієнт не повернувся на сайт.
+ */
+function payReconcile() {
+  if (!liqpayKeysSet_() || cardMode_() === 'off') return 'Оплата карткою вимкнена';
+  var todo = [];
+  readAll_(SHEETS.ORDERS).forEach(function (o) {
+    if (!o.payRef && !(Array.isArray(o.payAttempts) && o.payAttempts.length)) return;
+    openAttempts_(o).forEach(function (a) { todo.push({ id: o.id, ref: a.ref }); });
+  });
+  if (!todo.length) return 'Незавершених оплат немає';
+  todo = todo.slice(0, LIQPAY_.RECONCILE_MAX);
+  var answers = {};
+  todo.forEach(function (t) { var d = liqpayStatus_(t.ref); if (d) (answers[t.id] = answers[t.id] || []).push(d); });
+  var credited = [];
+  var ids = Object.keys(answers);
+  if (ids.length) {
+    withLock_(function () {
+      ids.forEach(function (id) {
+        var o = findOrderRow_(id);
+        if (!o) return;
+        var was = paidSum_(o), changed = false;
+        answers[id].forEach(function (d) { if (applyLiqpay_(o, d)) changed = true; });
+        if (!changed) return;
+        writeRow_(SHEETS.ORDERS, o);
+        if (paidSum_(o) > was) credited.push(o);
+      });
+    });
+  }
+  credited.forEach(function (o) {
+    logEvent_('warn', 'pay', 'Оплату зараховано під час звірки: ' + o.clientName + ', ' + formatUah_(paidSum_(o)) + ' грн',
+      'Повідомлення від LiqPay не дійшло вчасно, оплату знайдено перевіркою статусу.', o.id);
+  });
+  return 'Перевірено спроб: ' + todo.length + ', зараховано: ' + credited.length;
 }
 
 /** Запит статусу платежу в LiqPay. Відповідь LiqPay не підписана, тому довіряємо лише HTTPS-з'єднанню з liqpay.ua. */
@@ -314,15 +437,24 @@ function liqpayCallback_(data, signature) {
   var d = liqpayVerify_(data, signature);
   if (!d) {
     console.warn('LiqPay: відхилено повідомлення з неправильним підписом');
+    logEvent_('warn', 'pay', 'Відхилено повідомлення «від LiqPay» з неправильним підписом',
+      'Якщо ви нещодавно змінили ключі LiqPay — перевірте LIQPAY_PRIVATE_KEY у властивостях скрипта.', '');
     return ContentService.createTextOutput('bad signature');
   }
   var orderId = payRefOrderId_(d.order_id);
-  withLock_(function () {
-    var order = findOrderRow_(orderId);
-    if (order) { if (applyLiqpay_(order, d)) writeRow_(SHEETS.ORDERS, order); return; }
-    // бланк уже в архіві — оплату записуємо туди
-    archiveUpdateOrder_(orderId, function (o) { return applyLiqpay_(o, d); });
-  });
+  try {
+    withLock_(function () {
+      var order = findOrderRow_(orderId);
+      if (order) { if (applyLiqpay_(order, d)) writeRow_(SHEETS.ORDERS, order); return; }
+      // бланк уже в архіві — оплату записуємо туди
+      archiveUpdateOrder_(orderId, function (o) { return applyLiqpay_(o, d); });
+    });
+  } catch (e) {
+    // таблиця зайнята чи збій: оплату підхопить звірка (payReconcile), а адміністратор побачить подію
+    logEvent_('error', 'pay', 'Повідомлення LiqPay не оброблено (' + String(d.status || '') + ', ' + String(d.amount || '') + ' грн)',
+      String((e && e.message) || e) + '. Звірка оплат перевірить цей платіж автоматично.', orderId);
+    throw e;
+  }
   return ContentService.createTextOutput('ok');
 }
 

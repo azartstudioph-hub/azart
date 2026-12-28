@@ -25,6 +25,11 @@ export function getToken() {
 
 export const isAdminLoggedIn = () => !!getToken();
 
+/** Зберегти новий вхід адміністратора (наприклад, після «Вийти на всіх пристроях»). */
+export function setAdminToken(d) {
+  if (d && d.token) store.setJson(TOKEN_KEY, { token: d.token, expiresAt: d.expiresAt });
+}
+
 export function logout() {
   store.remove(TOKEN_KEY);
 }

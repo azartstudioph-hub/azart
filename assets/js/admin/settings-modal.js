@@ -1,8 +1,8 @@
 // Параметри сайту: імена в публічному списку, прийом після кінцевої дати, оплата карткою (LiqPay), дані ФОП для оферти.
 import { h } from '../util.js';
 import { t } from '../i18n.js';
-import { api, errorText } from '../api.js';
-import { openModal, toast } from '../modal.js';
+import { api, errorText, setAdminToken } from '../api.js';
+import { openModal, toast, confirmDialog } from '../modal.js';
 
 function radioGroup(name, current, options) {
   return h('div', { class: 'set-opts', role: 'radiogroup' }, options.map(([value, label]) => h('label', { class: 'check set-opt' },
@@ -25,13 +25,27 @@ export async function openSettingsModal() {
   }
   const save = h('button', { class: 'btn btn-primary', type: 'button' }, t('common.save'));
   const cancel = h('button', { class: 'btn btn-ghost', type: 'button' }, t('common.cancel'));
+  const logoutAll = h('button', { class: 'btn btn-outline btn-sm', type: 'button' }, t('set.logoutAll'));
+  logoutAll.addEventListener('click', async () => {
+    const ok = await confirmDialog({ title: t('set.logoutAll'), text: t('set.logoutAllConfirm'), confirmText: t('set.logoutAllOk'), danger: true });
+    if (!ok) return;
+    logoutAll.disabled = true;
+    try {
+      setAdminToken(await api('adminLogoutAll', {}, { retries: 0 }));
+      toast(t('set.logoutAllDone'), 'success', 5000);
+    } catch (e) {
+      toast(errorText(e), 'error', 6000);
+    } finally {
+      logoutAll.disabled = false;
+    }
+  });
   const payGroup = radioGroup('cardPayments', settings.cardPayments || 'off',
     [['off', t('set.payOff')], ['test', t('set.payTest')], ['on', t('set.payOn')]]);
   if (!liqpay.keys) payGroup.querySelectorAll('input:not([value="off"])').forEach((i) => { i.disabled = true; });
   const form = h('div', { class: 'set' },
     h('fieldset', { class: 'set-group' },
       h('legend', null, t('set.nameMode')),
-      radioGroup('publicNameMode', settings.publicNameMode, [['full', t('set.nameFull')], ['short', t('set.nameShort')]]),
+      radioGroup('publicNameMode', settings.publicNameMode === 'hidden' ? 'hidden' : 'short', [['short', t('set.nameShort')], ['hidden', t('set.nameHidden')]]),
       h('p', { class: 'set-help' }, t('set.nameHelp'))),
     h('fieldset', { class: 'set-group' },
       h('legend', null, t('set.after')),
@@ -48,9 +62,16 @@ export async function openSettingsModal() {
         textField('set-fopName', t('set.fopName'), settings.fopName, { placeholder: t('set.fopNamePh') }),
         textField('set-fopTaxId', t('set.fopTaxId'), settings.fopTaxId, { maxlength: 20, inputmode: 'numeric' }),
         textField('set-fopAddress', t('set.fopAddress'), settings.fopAddress, { maxlength: 200 }),
-        textField('set-fopEmail', t('set.fopEmail'), settings.fopEmail, { type: 'email', maxlength: 100 }))));
-  const m = openModal({ title: t('set.title'), body: form, actions: [cancel, save], size: 'md' });
-  cancel.addEventListener('click', () => m.close('cancel'));
+        textField('set-fopEmail', t('set.fopEmail'), settings.fopEmail, { type: 'email', maxlength: 100 }))),
+    // безпека: забули вийти на чужому комп'ютері чи загубили телефон — усі інші входи в адмінку скасовуються
+    h('fieldset', { class: 'set-group' },
+      h('legend', null, t('set.security')),
+      h('p', { class: 'set-help set-help-top' }, t('set.logoutAllHelp')),
+      logoutAll));
+  const snapshot = () => JSON.stringify([...form.querySelectorAll('input')].map((i) => (i.type === 'radio' ? i.checked : i.value)));
+  const initial = snapshot();
+  const m = openModal({ title: t('set.title'), body: form, actions: [cancel, save], size: 'md', isDirty: () => snapshot() !== initial });
+  cancel.addEventListener('click', () => m.close('cancel'));  // «Скасувати» — свідомо, без питання
   save.addEventListener('click', async () => {
     const pick = (n) => form.querySelector(`input[name="${n}"]:checked`).value;
     const val = (id) => form.querySelector('#set-' + id).value.trim();

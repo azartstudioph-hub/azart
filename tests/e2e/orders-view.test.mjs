@@ -13,7 +13,7 @@ const full = (id, extra = {}) => {
   return r.data.orders;
 };
 
-test('список замовлень: адмін бачить суму, друк і статуси; відвідувач — ні', async () => {
+test('список замовлень: адмін бачить суми й друк; відвідувач — скорочені імена й кількість фото без сум', async () => {
   const a1 = albumId('a1');
   const orders = full(a1);
   const sum = orders.reduce((s, o) => s + o.totalPrice, 0);
@@ -26,7 +26,7 @@ test('список замовлень: адмін бачить суму, дру�
   const totalTxt = (await admin.locator('.aord-chip-total b').textContent()).replace(/\s/g, '');
   assert.equal(totalTxt, `${sum}грн`);
   assert.match(await admin.locator('.aord-print').getAttribute('href'), /^print\.html\?albumId=/);
-  assert.ok(await admin.locator('.aord-card .badge').count() >= 1);
+  assert.ok(await admin.locator('.aord-card', { hasText: 'Коваленко Олена' }).count() === 1, 'адміністратор бачить повне ім\'я');
   assert.deepEqual(admin.errors, []);
 
   const guest = await newPage(browser);
@@ -34,7 +34,10 @@ test('список замовлень: адмін бачить суму, дру�
   await guest.waitForSelector('.aord-card');
   assert.equal(await guest.locator('.aord-chip-total').count(), 0);
   assert.equal(await guest.locator('.aord-print').count(), 0);
-  assert.equal(await guest.locator('.aord-card .badge').count(), 0);
+  assert.ok(await guest.locator('.aord-card', { hasText: 'Коваленко О.' }).count() === 1, 'гостю — скорочено');
+  assert.equal(await guest.locator('.aord-card', { hasText: 'Коваленко Олена' }).count(), 0);
+  assert.equal(await guest.locator('.aord-sum:not(.aord-sum-photos)').count(), 0, 'без сум');
+  assert.ok(await guest.locator('.aord-sum-photos').count() >= 1);
   assert.deepEqual(guest.errors, []);
 });
 
@@ -56,24 +59,27 @@ test('список замовлень: фільтр по групі, ініці�
   assert.ok(await none.locator('.state').isVisible());
 });
 
-test('перегляд замовлення: таблиця, приховані телефон і коментар без ключа', async () => {
+const factVal = (page, label) => page.locator('.ord-fact', { has: page.locator('.ord-label', { hasText: label }) }).locator('.ord-val');
+
+test('перегляд чужого замовлення без ключа: лише фото й кількість — без телефону, коментаря, цін', async () => {
   const a1 = albumId('a1');
   const o = full(a1).find((x) => x.comment);
   const page = await newPage(browser);
   await page.goto(`${app.url}/order.html?id=${o.id}`);
   await page.waitForSelector('.ord-grid');
+  assert.equal(await page.locator('.ord-title').textContent(), 'Замовлення', 'не «Ваше замовлення»');
   assert.equal(await page.locator('.ord-table tbody tr').count(), o.items.length);
-  assert.equal(await page.locator('.ord-table th').count(), 6);
-  const phone = await page.locator('.ord-facts .ord-val').nth(1).textContent();
-  assert.ok(phone.includes('•') && phone !== o.phone, phone);
-  assert.ok(!(await page.locator('.ord-comment').textContent()).includes(o.comment));
-  assert.equal(await page.locator('.ord-status-select').count(), 0);
+  assert.equal(await page.locator('.ord-table th').count(), 5, 'без колонки «Ціна»');
+  assert.equal(await factVal(page, 'Телефон').count(), 0);
+  assert.equal(await page.locator('.ord-comment').count(), 0);
+  assert.equal(await page.locator('.ord-total').count(), 0);
   assert.equal(await page.locator('.ord-bar').count(), 0);
   assert.ok(await page.locator('.ord-privacy').isVisible());
+  assert.match(await factVal(page, 'Свято').textContent(), /Новорічне свято/);
   assert.deepEqual(page.errors, []);
 });
 
-test('перегляд замовлення: власник з ключем бачить усе, але не може змінити статус', async () => {
+test('перегляд замовлення: власник з ключем бачить усе — свято, дату, номер, телефон, коментар', async () => {
   const a1 = albumId('a1');
   const res = app.gas.post({
     action: 'createOrder', requestId: 'own' + Date.now().toString(36) + 'abcdef',
@@ -85,38 +91,39 @@ test('перегляд замовлення: власник з ключем ба
   const page = await newPage(browser);
   await page.goto(`${app.url}/order.html?id=${id}&key=${secret}`);
   await page.waitForSelector('.ord-grid');
-  assert.equal(await page.locator('.ord-facts .ord-val').nth(1).textContent(), '0501234567');
+  assert.equal(await page.locator('.ord-title').textContent(), 'Ваше замовлення');
+  assert.equal(await factVal(page, 'Телефон').textContent(), '050 123 45 67');
+  assert.equal(await factVal(page, 'Група').textContent(), 'Група 2');
+  assert.match(await factVal(page, 'Номер').textContent(), /^№ [0-9A-F]{6}$/);
+  assert.match(await factVal(page, 'Садочок').textContent(), /Сад 7/);
   assert.equal(await page.locator('.ord-comment').textContent(), 'мій коментар');
   assert.equal(await page.locator('.ord-privacy').count(), 0);
-  assert.equal(await page.locator('.ord-status-select').count(), 0);
   // неправильний ключ → як без ключа
   const bad = await newPage(browser);
   await bad.goto(`${app.url}/order.html?id=${id}&key=wrong`);
   await bad.waitForSelector('.ord-grid');
-  assert.ok((await bad.locator('.ord-facts .ord-val').nth(1).textContent()).includes('•'));
+  assert.equal(await factVal(bad, 'Телефон').count(), 0);
 });
 
-test('адмін: зміна статусу, стрічка номерів, видалення замовлення', async () => {
+test('адмін: заголовок з іменем, копіювання номерів фото, видалення замовлення (фокус на «Скасувати»)', async () => {
   const a1 = albumId('a1');
   const o = full(a1).find((x) => x.items.length === 2);
   const page = await newPage(browser, { admin: app.seeded.token });
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
   await page.goto(`${app.url}/order.html?id=${o.id}`);
   await page.waitForSelector('.ord-grid');
-  assert.equal(await page.locator('.ord-facts .ord-val').nth(1).textContent(), o.phone);
-
-  await page.selectOption('.ord-status-select', 'В роботі');
-  await page.click('.ord-status-row .btn');
-  await page.waitForSelector('.ord-saved:not([hidden])');
-  assert.equal(full(a1).find((x) => x.id === o.id).status, 'В роботі');
-  await page.waitForSelector('.ord-saved', { state: 'hidden', timeout: 4000 });
+  assert.equal(await page.locator('.ord-title').textContent(), `Замовлення: ${o.clientName}`);
+  assert.ok((await factVal(page, 'Телефон').textContent()).replace(/\s/g, '').endsWith(o.phone.slice(-7)));
 
   assert.equal(await page.locator('.ord-search-out').isVisible(), false);
+  assert.match(await page.locator('.ord-search-btn').textContent(), /Скопіювати номери фото/);
   await page.click('.ord-search-btn');
   const expected = o.items.map((i) => i.photoNumber).join(' OR ');
   assert.equal((await page.locator('.ord-search-out').textContent()).trim(), expected);
 
   await page.click('.ord-delete');
+  await page.waitForSelector('.modal .btn-danger');
+  assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.textContent), 'Скасувати', 'випадковий Enter нічого не видалить');
   await page.click('.modal .btn-danger');
   await page.waitForURL(/album-orders\.html/);
   assert.ok(!full(a1).some((x) => x.id === o.id));
@@ -146,7 +153,7 @@ test('помилки: немає id, невідоме замовлення; ан
   await en.waitForSelector('.ord-grid');
   const txt = await en.locator('body').innerText();
   assert.ok(!/\b(order|aorders|common|form)\.[a-z]/i.test(txt.replace(/\.(JPG|jpg)/g, '')), txt.slice(0, 300));
-  assert.match(txt, /Your order/);
+  assert.match(txt, /Order: /);
   await en.goto(`${app.url}/album-orders.html?album=${albumId('a1')}`);
   await en.waitForSelector('.aord-card');
   assert.match(await en.locator('body').innerText(), /Client orders/);
