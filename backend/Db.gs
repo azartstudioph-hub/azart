@@ -60,7 +60,20 @@ function sheet_(name) {
 function createSheet_(name) {
   var schema = SCHEMAS[name];
   if (!schema) fail_('INTERNAL', 'Невідомий аркуш ' + name);
-  var sh = ss_().insertSheet(name);
+  var sh;
+  try {
+    sh = ss_().insertSheet(name);
+  } catch (e) {
+    // два запити водночас створюють новий аркуш (перший захід після оновлення сервера): інший устиг раніше.
+    // Відкриваємо таблицю наново — цей запит міг запам'ятати, що аркуша ще немає; заголовки перевірить headers_
+    SpreadsheetApp.flush();
+    var fresh = SpreadsheetApp.openById(ss_().getId());
+    sh = fresh.getSheetByName(name);
+    if (!sh) throw e;
+    DB_.ss = fresh;
+    delete DB_.headers[name];
+    return sh;
+  }
   var names = schema.map(function (c) { return c[0]; });
   // Новий аркуш має 26 колонок, а кожна клітинка, навіть порожня, рахується в ліміт файлу
   if (sh.getMaxColumns() > names.length) sh.deleteColumns(names.length + 1, sh.getMaxColumns() - names.length);

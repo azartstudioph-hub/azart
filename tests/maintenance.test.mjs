@@ -162,3 +162,35 @@ test('імпорт із Wix прибрано повністю', () => {
   // фото груп для демо-даних і далі є
   assert.equal(g.run('readAll_', 'GroupPhotos').length, 6);
 });
+
+test('новий аркуш створюють два запити водночас: другий бере готовий, без помилки', () => {
+  const { g, ok, token } = env();
+  const trash = g.ss.getSheetByName('Trash');
+  if (trash) g.ss.deleteSheet(trash);
+  // інший запит створив аркуш (ще без заголовків), а цей пам'ятає, що аркуша немає
+  g.ss.insertSheet('Trash');
+  const real = g.ss.getSheetByName.bind(g.ss);
+  let stale = 1;
+  g.ss.getSheetByName = (n) => (n === 'Trash' && stale-- > 0 ? null : real(n));
+  const ov = ok(g.post({ action: 'adminOverview', token }));
+  assert.deepEqual(plain(ov.trash), []);
+  assert.equal(ov.warnings.some((w) => w.code === 'RECENT_ERRORS'), false);
+  assert.equal(g.ss.getSheets().filter((s) => s.getName() === 'Trash').length, 1);
+  // аркуш придатний до роботи: заголовки на місці, без повторів
+  const sh = real('Trash');
+  const heads = plain(sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0]).filter(Boolean);
+  assert.deepEqual(heads, ['id', 'batch', 'at', 'kind', 'ref', 'info', 'sheet', 'count', 'rows']);
+});
+
+test('попередження про збої зникає, коли «Звіти» переглянуто, і з\'являється знову лише для нового збою', () => {
+  const { g, ok, token } = env();
+  const errors = () => ok(g.post({ action: 'adminOverview', token })).warnings.filter((w) => w.code === 'RECENT_ERRORS').map((w) => w.count);
+  g.run('logEvent_', 'error', 'api', 'Перший збій', '', '');
+  assert.deepEqual(plain(errors()), [1]);
+  g.advance(5000);
+  ok(g.post({ action: 'adminReports', token }));
+  assert.deepEqual(plain(errors()), []);
+  g.advance(5000);
+  g.run('logEvent_', 'error', 'api', 'Другий збій', '', '');
+  assert.deepEqual(plain(errors()), [1], 'лише новий');
+});

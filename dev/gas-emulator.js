@@ -244,6 +244,7 @@ function createGas(opts = {}) {
     Utilities,
     SpreadsheetApp: {
       getActiveSpreadsheet: () => activeSs,
+      flush: () => {},                          // імітація пише одразу
       openById: (id) => { const s = spreadsheets.get(id); if (!s) throw new Error('No spreadsheet ' + id); return s; },
       create: (n) => newSs(n)
     },
