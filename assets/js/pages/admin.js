@@ -6,7 +6,7 @@ import { api, errorText, logout, isAdminLoggedIn, ApiError } from '../api.js';
 import { mountGoogleLogin } from '../google-login.js';
 import { loadingState, errorState } from '../ui.js';
 import { getGroups } from '../drive.js';
-import { toast, confirmDialog } from '../modal.js';
+import { toast, confirmDialog, openModal } from '../modal.js';
 import { openBlankModal } from '../admin/blank-modal.js';
 import { openPricesModal } from '../admin/prices-modal.js';
 import { openSettingsModal } from '../admin/settings-modal.js';
@@ -17,6 +17,8 @@ import { openArchiveModal, dbPercent, warnText } from '../admin/archive-modal.js
 import { openScanner } from '../qr.js';
 import { deadlineView, otherText } from '../deadlines.js';
 import { photoAppButton } from '../admin/photo-app.js';
+import { openReportsModal } from '../admin/reports-modal.js';
+import { formatMoney } from '../pricing.js';
 import { CONFIG } from '../config.js';
 
 mountLayout({ active: null, account: false });
@@ -75,6 +77,39 @@ function deadlineLine(album) {
     dl.others.map((o) => h('span', { class: 'adm-dl adm-dl-group ' + (o.open ? 'is-open' : 'is-closed') }, dot(), otherText(o))));
 }
 
+/** Коротка статистика бланка: сума, оплачено карткою, зібрати готівкою, скільки батьків ще не замовили. */
+function statsLine(album) {
+  const st = album.stats;
+  if (!st || !st.count && !st.waiting) return null;
+  const m = (n) => `${formatMoney(n)} ${t('common.currency')}`;
+  return h('div', { class: 'adm-stats' },
+    st.count ? h('span', null, t('admin.stSum'), h('b', null, m(st.sum))) : null,
+    st.card ? h('span', null, t('admin.stCard'), h('b', null, m(st.card))) : null,
+    st.toCollect ? h('span', { class: 'is-collect' }, t('admin.stCollect'), h('b', null, m(st.toCollect))) : null,
+    st.toRefund ? h('span', { class: 'is-refund' }, t('admin.stRefund'), h('b', null, m(st.toRefund))) : null,
+    st.count ? h('span', null, t('admin.stIssued'), h('b', null, `${st.issued} / ${st.count}`)) : null,
+    album.open && st.parents ? h('span', null, t('admin.stWaiting'), h('b', null, `${st.waiting} / ${st.parents}`)) : null);
+}
+
+/** Попередження вгорі адмінки (оплата карткою без даних ФОП, нещодавні збої тощо). */
+function warningsBox(list, openSettings, openReports) {
+  if (!list || !list.length) return null;
+  return h('div', { class: 'adm-warns' }, list.map((w) => {
+    if (w.code === 'FOP_MISSING') {
+      const b = h('button', { class: 'btn btn-primary btn-sm', type: 'button' }, t('admin.fill'));
+      b.addEventListener('click', openSettings);
+      return h('div', { class: 'note note-warn' }, icon('info', 20), h('div', null, h('p', null, t('admin.wFop')), b));
+    }
+    if (w.code === 'LIQPAY_URL') return h('div', { class: 'note note-warn' }, icon('info', 20), h('div', null, t('admin.wLiqpayUrl')));
+    if (w.code === 'RECENT_ERRORS') {
+      const b = h('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, t('admin.openReports'));
+      b.addEventListener('click', openReports);
+      return h('div', { class: 'note note-error' }, icon('info', 20), h('div', null, h('p', null, t('admin.wErrors', { n: w.count })), b));
+    }
+    return null;
+  }));
+}
+
 function dashboard(data) {
   let { albums, db } = data;
   let prices = data.prices;
@@ -121,7 +156,7 @@ function dashboard(data) {
   function card(album) {
     const openBtn = h('button', { class: 'btn btn-primary adm-open', type: 'button' }, t('common.open'));
     openBtn.addEventListener('click', () => openAlbum(album, openBtn));
-    const editBtn = h('button', { class: 'adm-ib adm-ib-edit', type: 'button', title: t('admin.edit'), 'aria-label': t('admin.edit') }, icon('gear', 20));
+    const editBtn = h('button', { class: 'adm-ib adm-ib-edit', type: 'button', title: t('admin.edit'), 'aria-label': t('admin.edit') }, icon('edit', 20));
     const delBtn = h('button', { class: 'adm-ib adm-ib-del', type: 'button', title: t('admin.delete'), 'aria-label': t('admin.delete') }, icon('trash', 20));
     const photosBtn = h('button', { class: 'adm-ib adm-ib-photos', type: 'button', title: t('dlv.button'), 'aria-label': t('dlv.button') }, icon('image', 20));
     photosBtn.addEventListener('click', () => openDeliveryModal(album));
@@ -134,9 +169,12 @@ function dashboard(data) {
       }
     });
     delBtn.addEventListener('click', async () => {
+      // скільки замовлень зникне — і що закритий бланк краще перенести в архів (замовлення лишаться)
+      const n = album.orderCount || 0;
       const ok = await confirmDialog({
-        title: t('admin.deleteTitle'), text: t('admin.deleteText', { title: album.title }),
-        confirmText: t('common.delete'), danger: true
+        title: t('admin.deleteTitle'),
+        text: n ? t('admin.deleteTextN', { title: album.title, n }) + (album.archivable ? ' ' + t('admin.deleteArchive') : '') : t('admin.deleteText', { title: album.title }),
+        confirmText: n ? t('admin.deleteOkN', { n }) : t('common.delete'), danger: true
       });
       if (!ok) return;
       delBtn.disabled = true;
@@ -151,11 +189,38 @@ function dashboard(data) {
         toast(errorText(e), 'error', 6000);
       }
     });
-    return h('article', { class: 'adm-card' },
+    // чернетка: батьки ще не бачать — кнопка «Опублікувати»
+    let draftBox = null;
+    if (album.draft) {
+      const pub = h('button', { class: 'btn btn-primary btn-sm', type: 'button' }, t('admin.publish'));
+      pub.addEventListener('click', async () => {
+        // три варіанти: опублікувати зі сповіщенням, без нього, або передумати
+        const notify = await new Promise((resolve) => {
+          let done = false;
+          const pick = (v) => { done = true; m.close('btn'); resolve(v); };
+          const yes = h('button', { class: 'btn btn-primary', type: 'button', onclick: () => pick(true) }, t('admin.publishNotify'));
+          const quiet = h('button', { class: 'btn btn-outline', type: 'button', onclick: () => pick(false) }, t('admin.publishQuiet'));
+          const no = h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => pick(null), autofocus: true }, t('common.cancel'));
+          const m = openModal({ title: t('admin.publishTitle'), size: 'sm', body: h('p', { class: 'modal-text' }, t('admin.publishText', { kg: album.kindergarten })), actions: [no, quiet, yes], onClose: () => { if (!done) resolve(null); } });
+        });
+        if (notify === null) return;
+        pub.disabled = true;
+        try {
+          const r = await api('publishAlbum', { id: album.id, notify }, { retries: 0 });
+          Object.assign(album, r.album);
+          toast(r.notified ? t('blank.notified', { n: r.notified }) : t('admin.published'), 'success');
+          paintGrid();
+        } catch (e) { pub.disabled = false; toast(errorText(e), 'error', 6000); }
+      });
+      draftBox = h('div', { class: 'adm-draft' }, h('span', { class: 'adm-draft-tag' }, icon('lock', 14), t('admin.draft')), pub);
+    }
+    return h('article', { class: 'adm-card' + (album.draft ? ' is-draft' : '') },
       h('h2', { class: 'adm-card-title' }, `${album.title}${album.kindergarten ? ` (${album.kindergarten})` : ''}`),
+      draftBox,
       deadlineLine(album),
       h('div', { class: 'adm-count' }, String(album.orderCount)),
       h('div', { class: 'adm-count-label' }, plural('admin.orderWord', album.orderCount)),
+      statsLine(album),
       h('div', { class: 'adm-actions' }, openBtn, photosBtn, editBtn, delBtn));
   }
 
@@ -190,24 +255,29 @@ function dashboard(data) {
   const scanBtn = h('button', { class: 'adm-link adm-scan', type: 'button' }, icon('scan', 16), h('span', null, t('qr.scan')));
   scanBtn.addEventListener('click', () => openScanner());
   archiveBtn.addEventListener('click', openArchive);
-  const importLink = h('a', { class: 'adm-link', href: 'import.html' }, icon('upload', 16), h('span', null, t('imp.link')));
+  // звіти: нові замовлення, оплати, видача й збої за період (позначка — скільки нових)
+  const reportsBtn = h('button', { class: 'adm-link adm-reports', type: 'button' }, icon('chart', 16), h('span', null, t('rep.title')),
+    data.reports ? h('span', { class: 'adm-badge' }, String(data.reports)) : null);
+  const openReports = () => { openReportsModal(); const b = reportsBtn.querySelector('.adm-badge'); if (b) b.remove(); };
+  reportsBtn.addEventListener('click', openReports);
   const outBtn = h('button', { class: 'adm-link', type: 'button' }, icon('logout', 16), h('span', null, t('admin.logout')));
   outBtn.addEventListener('click', () => { logout(); location.reload(); });
 
   paintSummary();
   paintGrid();
-  root.replaceChildren(
+  root.replaceChildren(...[
     h('div', { class: 'adm-top' },
       h('div', null, h('h1', { class: 'adm-title' }, t('admin.title')), summary),
       h('div', { class: 'adm-top-actions' }, pricesBtn, createBtn)),
-    h('div', { class: 'adm-sub' }, photoAppButton(), scanBtn, settingsBtn, usersBtn, notifyBtn, archiveBtn, importLink, outBtn),
-    dbWarn, grid, empty);
+    h('div', { class: 'adm-sub' }, photoAppButton(), scanBtn, reportsBtn, settingsBtn, usersBtn, notifyBtn, archiveBtn, outBtn),
+    warningsBox(data.warnings, () => openSettingsModal(), openReports),
+    dbWarn, grid, empty].filter(Boolean));          // replaceChildren(null) дописав би текст «null»
 }
 
 async function load() {
   // apiUrl — адреса сервера з config.js: сервер запам'ятовує її для повідомлень LiqPay
   const [overview, p] = await Promise.all([api('adminOverview', { apiUrl: CONFIG.API_URL }), api('getPrices')]);
-  return { albums: overview.albums, prices: p.prices, db: overview.db || null };
+  return { albums: overview.albums, prices: p.prices, db: overview.db || null, warnings: overview.warnings || [], reports: overview.reports || 0 };
 }
 
 async function boot() {

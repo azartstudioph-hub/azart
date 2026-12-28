@@ -106,7 +106,7 @@ test('створення бланка: перевірки, «Портрет» в
   await page.click('.bm-bar .btn-primary');
   assert.match(await page.locator('.bm-err:not([hidden])').first().textContent(), /садочок/);
   await page.check('input[name=kindergarten][value="Сад 7"]');
-  assert.match(await page.locator('.bm-notify').textContent(), /«Сад 7»/);
+  assert.match(await page.locator('.bm-notify', { hasText: 'Сповістити' }).textContent(), /«Сад 7»/);
 
   // порожня назва — помилка біля поля назви
   await page.click('.bm-bar .btn-primary');
@@ -141,7 +141,7 @@ test('створення бланка: перевірки, «Портрет» в
   // діапазони: перетин → помилка, виправлення → ок
   await page.click('.bm-bar .btn-outline');
   await page.waitForSelector('.bm-range');
-  await page.click('.bm-ranges-top .btn-outline >> nth=0'); // «Додати діапазон +»
+  await page.click('.bm-screen:not([hidden]) .bm-gdl-foot .btn-outline'); // «Додати діапазон +» — під списком
   const rows = page.locator('.bm-range');
   assert.equal(await rows.count(), 2);
   const fill = async (i, from, to, type) => {
@@ -152,10 +152,10 @@ test('створення бланка: перевірки, «Портрет» в
   };
   await fill(0, 1, 100, 'На фоні');
   await fill(1, 100, 200, 'Репортаж');
-  await page.click('.bm-ranges-actions .btn-outline');
+  await page.click('.bm-screen:not([hidden]) .bm-ranges-actions .btn-primary');
   assert.match(await page.locator('.bm-screen:not([hidden]) .bm-err:not([hidden])').textContent(), /перетинаються у головній папці: 1-100 і 100-200/);
   await fill(1, 101, 200, 'Репортаж');
-  await page.click('.bm-ranges-actions .btn-outline');
+  await page.click('.bm-screen:not([hidden]) .bm-ranges-actions .btn-primary');
   await page.waitForSelector('.bm-card');
   assert.match(await page.locator('.bm-bar .btn-outline').textContent(), /Діапазони \(2\)/);
 
@@ -222,7 +222,7 @@ test('діапазони з папки: типи за підпапками, гр
     await page.setInputFiles('.bm-scan-input', ev);
     await page.waitForSelector('.bm-scan-status.is-ok');
     assert.equal(await chk('На фоні').isChecked(), true);
-    await page.click('.bm-ranges-actions .btn-outline-danger');
+    await page.click('.bm-screen:not([hidden]) .bm-ranges-actions .btn-ghost'); // «Скасувати» — сіра
     await page.waitForSelector('.bm-card');
     assert.equal(await chk('На фоні').isChecked(), false);
     assert.match(await page.locator('.bm-bar .btn-outline').textContent(), /Додати діапазон/);
@@ -243,7 +243,7 @@ test('діапазони з папки: типи за підпапками, гр
     assert.equal(await rows.count(), 5);
     assert.equal(await rows.nth(0).locator('input').nth(2).inputValue(), 'Група 1');
 
-    await page.click('.bm-ranges-actions .btn-outline');
+    await page.click('.bm-screen:not([hidden]) .bm-ranges-actions .btn-primary');
     await page.waitForSelector('.bm-card');
     assert.match(await page.locator('.bm-bar .btn-outline').textContent(), /Діапазони \(5\)/);
     await page.fill('#bm-deadline', '2030-06-01');
@@ -341,7 +341,9 @@ test('видалення бланка: підтвердження, замовл�
   assert.equal((await card(page, 'Для видалення').locator('.adm-count').textContent()).trim(), '1');
   await card(page, 'Для видалення').locator('.adm-ib-del').click();
   await page.waitForSelector('.modal');
-  assert.match(await page.locator('.modal-text').textContent(), /Видалити бланк "Для видалення"\? Будуть також видалені всі замовлення\./);
+  // скільки замовлень зникне — видно одразу, а кнопка називає їх кількість
+  assert.match(await page.locator('.modal-text').textContent(), /Бланк «Для видалення» і всі його замовлення \(1\) буде видалено назавжди/);
+  assert.match(await page.locator('.modal .btn-danger').textContent(), /Видалити разом із 1/);
   await page.click('.modal .btn-ghost');                     // «Скасувати»
   await page.waitForSelector('.modal', { state: 'detached' });
   assert.ok(byTitle('Для видалення'));

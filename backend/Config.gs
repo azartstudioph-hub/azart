@@ -75,7 +75,8 @@ var SHEETS = {
   PUSH: 'PushSubs',
   BROADCASTS: 'Broadcasts',
   DELIVERIES: 'Deliveries',
-  EVENTS: 'Events'
+  EVENTS: 'Events',
+  REPORTS: 'Reports'
 };
 
 /**
@@ -91,7 +92,9 @@ SCHEMAS[SHEETS.ALBUMS] = [
   ['typeRanges', 'j'], ['createdAt', 's'], ['updatedAt', 's'],
   ['discountEnabled', 'b'], ['archivedAt', 's'],  // archivedAt — заповнюється лише в файлі архіву
   // окремі кінцеві дати для груп: [{ group: 'Група 5', deadline: 'YYYY-MM-DD' }]; решта груп — deadline бланка
-  ['groupDeadlines', 'j']
+  ['groupDeadlines', 'j'],
+  // чернетка: батьки бланка ще не бачать (адміністратор публікує пізніше)
+  ['draft', 'b']
 ];
 SCHEMAS[SHEETS.ORDERS] = [
   ['id', 's'], ['secret', 's'], ['albumId', 's'],
@@ -113,7 +116,10 @@ SCHEMAS[SHEETS.ORDERS] = [
   // навіть якщо клієнт відкрив оплату двічі й заплатив у першій вкладці
   ['payAttempts', 'j'],
   // ціни на момент оформлення: зміна замовлення рахується за ними, а не за новими цінами
-  ['priceSnap', 'j']
+  ['priceSnap', 'j'],
+  // видача (відмічає фотограф): cashAt / cashAmount — отримано готівку (від'ємна сума — повернуто різницю);
+  // issuedAt — фото видано
+  ['cashAt', 's'], ['cashAmount', 'n'], ['issuedAt', 's']
 ];
 SCHEMAS[SHEETS.ITEMS] = [
   ['id', 's'], ['orderId', 's'],
@@ -161,6 +167,10 @@ SCHEMAS[SHEETS.DELIVERIES] = [
 SCHEMAS[SHEETS.EVENTS] = [
   ['id', 's'], ['at', 's'], ['level', 's'], ['kind', 's'], ['title', 's'], ['details', 's'], ['ref', 's']
 ];
+// Звіти для адміністратора (сторінка адмінки): за період; seenAt — коли переглянуто
+SCHEMAS[SHEETS.REPORTS] = [
+  ['id', 's'], ['at', 's'], ['from', 's'], ['to', 's'], ['data', 'j'], ['seenAt', 's']
+];
 SCHEMAS[SHEETS.GROUP_PHOTOS] = [
   ['id', 's'], ['kindergarten', 's'], ['groupKey', 's'],
   ['photoUrl', 's'], ['updatedAt', 's']
@@ -192,7 +202,9 @@ var SETTINGS_DEFAULTS = {
   // дані для сторінок «Публічна оферта», «Контакти» тощо
   fopName: '', fopTaxId: '', fopAddress: '', fopEmail: '',
   // сповіщення: on/off — усі автоматичні; notifyOff — вимкнені типи через кому (blank, dl3, dl0, photos)
-  notifyAuto: 'on', notifyOff: ''
+  notifyAuto: 'on', notifyOff: '',
+  // звіти в адмінці: як часто (off | daily | weekly | monthly) і за скільки днів (1 | 7 | 30)
+  reportEvery: 'weekly', reportDays: '7'
 };
 
 /** Текстові налаштування: найбільша довжина. */

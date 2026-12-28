@@ -35,6 +35,8 @@ function orderBrief_(o, albums, photos, archived, cardOn) {
     photosLink: photos[o.id] || '', archived: !!archived, byPhone: !o.userId,
     // оплатити карткою прямо зі списку (кабінет): ще не оплачено або є доплата
     canPay: !!cardOn && !archived && toPay_(o) > 0, key: o.secret || '',
+    // видача (бачить фотограф у картці клієнта): що лишилось розрахувати, отримано готівку, видано
+    settle: settleOf_(o), cashAt: o.cashAt || '', cashAmount: Number(o.cashAmount) || 0, issuedAt: o.issuedAt || '',
     // поки бланк відкритий, замовлення можна змінити прямо зі списку
     editLink: open ? orderEditLink_(o) : ''
   };

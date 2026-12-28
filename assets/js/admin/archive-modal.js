@@ -94,7 +94,17 @@ export function openArchiveModal({ albums, db, onChange }) {
       h('div', { class: 'arc-filter' }, h('span', null, t('arc.olderThan')), select),
       rows.length ? h('div', { class: 'arc-list' }, ...rows)
         : h('p', { class: 'arc-empty' }, ready.length ? t('arc.noneOlder') : t('arc.noneReady')),
+      // закриті, але ще «свіжі» бланки: коли саме їх можна буде перенести (і чому не зараз)
+      !rows.length && !ready.length ? waitingList() : null,
       rows.length ? h('div', { class: 'arc-foot' }, moveBtn) : null);
+  }
+
+  function waitingList() {
+    const waiting = list.filter((a) => !a.archivable && !a.open);
+    if (!waiting.length) return null;
+    return h('ul', { class: 'arc-wait' }, ...waiting.map((a) => h('li', null,
+      h('b', null, a.title), ' — ',
+      t('arc.waitDays', { n: Math.max(1, 14 - (Number(a.idleDays) || 0)) }))));
   }
 
   async function move(sel) {

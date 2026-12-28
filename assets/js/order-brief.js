@@ -6,6 +6,7 @@ import { kindergartenLabel } from './domain.js';
 import { payByCard } from './payment.js';
 import { errorText } from './api.js';
 import { toast } from './modal.js';
+import { markButtons } from './admin/marks.js';
 
 const money = (n) => `${formatMoney(n)} ${t('common.currency')}`;
 
@@ -28,7 +29,7 @@ function payButton(o) {
   return btn;
 }
 
-export function orderRow(o, { admin = false, owner = '' } = {}) {
+export function orderRow(o, { admin = false, owner = '', onChange } = {}) {
   const where = [kindergartenLabel(o.kindergarten), o.groupName].filter(Boolean).join(' · ');
   return h('article', { class: 'acc-order' + (o.archived ? ' is-archived' : '') },
     h('div', { class: 'acc-order-main' },
@@ -46,6 +47,8 @@ export function orderRow(o, { admin = false, owner = '' } = {}) {
       o.due < 0 ? h('span', { class: 'due-tag is-refund' }, t(admin ? 'print.refund' : 'acc.ordersRefund', { sum: money(-o.due) })) : null,
       o.archived ? h('span', { class: 'acc-order-tag' }, t('acc.ordersArchived')) : null,
       admin && o.byPhone ? h('span', { class: 'acc-order-tag is-warn', title: t('cl.byPhoneHint') }, t('cl.byPhone')) : null),
+    // фотограф у картці клієнта: відмітки видачі прямо в списку
+    admin && !o.archived ? markButtons(o, { compact: true, onChange }) : null,
     h('div', { class: 'acc-order-acts' },
       !admin && o.canPay && o.key ? payButton(o) : null,
       !admin && o.editLink ? h('a', { class: 'btn btn-ghost btn-sm acc-order-edit', href: o.editLink }, icon('edit', 15), h('span', null, t('acc.ordersEdit'))) : null,

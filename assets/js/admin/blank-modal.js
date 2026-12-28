@@ -4,7 +4,7 @@
 import { h, icon, uid, fmtDateLong } from '../util.js';
 import { t, tv, plural, getLang } from '../i18n.js';
 import { api, errorText, ApiError } from '../api.js';
-import { openModal, toast } from '../modal.js';
+import { openModal, toast, confirmDialog } from '../modal.js';
 import { CONFIG } from '../config.js';
 import { TYPES, SIZES, FORMATS, TYPE_PORTRAIT, parseDriveFolderId, validateTypeRanges, compareGroups, groupKey, cleanGroupName } from '../domain.js';
 import { getGroups, getPhotos } from '../drive.js';
@@ -58,6 +58,20 @@ function checkGroup(title, name, values, selected, labelOf, hint) {
  * openBlankModal({ album, prices }) → Promise<album|null>
  * album — існуючий бланк (редагування) або null (створення).
  */
+/** Перетини діапазонів різних груп: ['5300–5499 (Група 1) і 5400–5600 (Група 2)', …]. */
+function crossOverlaps(ranges) {
+  const list = (ranges || []).filter((r) => r.from !== null && r.to !== null && r.type);
+  const out = [];
+  for (let i = 0; i < list.length; i++) {
+    for (let j = i + 1; j < list.length; j++) {
+      const a = list[i], b = list[j];
+      if (groupKey(a.group) === groupKey(b.group)) continue;
+      if (a.from <= b.to && b.from <= a.to) out.push(`${a.from}–${a.to} (${a.group || '—'}) і ${b.from}–${b.to} (${b.group || '—'})`);
+    }
+  }
+  return out;
+}
+
 export function openBlankModal({ album = null, prices = {} } = {}) {
   return new Promise((resolve) => {
     const editing = !!album;
@@ -162,11 +176,15 @@ export function openBlankModal({ album = null, prices = {} } = {}) {
     const notifyInput = h('input', { type: 'checkbox', id: 'bm-notify', checked: true });
     const notifyText = h('span', null, t('blank.notify'));
     const notifyRow = editing ? null : h('label', { class: 'check bm-notify' }, notifyInput, notifyText);
+    // чернетка: створити зараз, а батькам показати (і сповістити) пізніше — кнопкою «Опублікувати»
+    const draftInput = h('input', { type: 'checkbox', id: 'bm-draft', checked: !!(album && album.draft) });
+    const draftRow = !editing || (album && album.draft) ? h('label', { class: 'check bm-notify' }, draftInput, h('span', null, t('blank.draft'))) : null;
+    draftInput.addEventListener('change', () => paintNotify());
     // у підписі — саме той садочок, батькам якого піде сповіщення
     function paintNotify() {
       if (!notifyRow) return;
       notifyText.textContent = state.kindergarten ? t('blank.notifyKg', { kg: state.kindergarten }) : t('blank.notifyPick');
-      notifyInput.disabled = !state.kindergarten;
+      notifyInput.disabled = !state.kindergarten || (typeof draftInput !== 'undefined' && draftInput.checked);
     }
     paintNotify();
     const submitErr = h('div', { class: 'field-error bm-err', hidden: true, role: 'alert' });
@@ -188,6 +206,7 @@ export function openBlankModal({ album = null, prices = {} } = {}) {
           h('div', { class: 'bm-drive-row' }, driveBtn, driveStatus)),
         h('div', { class: 'bm-field' }, h('label', { class: 'bm-label', for: 'bm-deadline' }, t('blank.deadline')), deadlineInput,
           h('div', { class: 'bm-gdl-row-main' }, groupsBtn, h('span', { class: 'bm-hint' }, t('gdl.btnHint'))))),
+      ...(draftRow ? [draftRow] : []),
       ...(notifyRow ? [notifyRow] : []),          // append(null) дописав би текст «null»
       submitErr,
       h('div', { class: 'bm-bar' }, rangesBtn, submitBtn));
@@ -205,7 +224,12 @@ export function openBlankModal({ album = null, prices = {} } = {}) {
         const type = h('select', { class: 'select', 'aria-label': t('ranges.type') },
           h('option', { value: '' }, '—'),
           state.types.map((x) => h('option', { value: x, selected: r.type === x }, tv(x))));
-        const group = h('input', { class: 'input', type: 'text', maxlength: '60', value: r.group || '', 'aria-label': t('ranges.group'), autocomplete: 'off' });
+        // назва групи — зі списку папок на Диску (можна й вписати), щоб не помилитися в написанні
+        const group = h('input', { class: 'input', type: 'text', maxlength: '60', value: r.group || '', 'aria-label': t('ranges.group'), autocomplete: 'off', list: 'bm-groups-dl' });
+        const gWarn = h('small', { class: 'bm-rf-warn', hidden: true }, t('ranges.notOnDrive'));
+        const checkGroup = () => { gWarn.hidden = !driveGroups.length || !r.group || driveGroups.some((g) => groupKey(g) === groupKey(r.group)); };
+        group.addEventListener('input', checkGroup);
+        setTimeout(checkGroup, 0);
         from.addEventListener('input', () => { r.from = from.value === '' ? null : Number(from.value); });
         to.addEventListener('input', () => { r.to = to.value === '' ? null : Number(to.value); });
         type.addEventListener('change', () => { r.type = type.value; });
@@ -217,14 +241,26 @@ export function openBlankModal({ album = null, prices = {} } = {}) {
           renderRanges();
         });
         const f = (label, input) => h('label', { class: 'bm-rf' }, h('span', null, label), input);
-        return h('div', { class: 'bm-range' }, f(t('ranges.first'), from), f(t('ranges.last'), to), f(t('ranges.type'), type), f(t('ranges.group'), group), del);
+        return h('div', { class: 'bm-range' }, f(t('ranges.first'), from), f(t('ranges.last'), to), f(t('ranges.type'), type), h('label', { class: 'bm-rf' }, h('span', null, t('ranges.group')), group, gWarn), del);
       }));
+    }
+    // групи бланка з Google Диска — для підказок у полі «Група»
+    let driveGroups = [];
+    const groupsDl = h('datalist', { id: 'bm-groups-dl' });
+    async function loadDriveGroups() {
+      const id = parseDriveFolderId(driveInput.value);
+      if (!id) return;
+      try {
+        driveGroups = (await getGroups(id)).map((g) => g.name).sort(compareGroups);
+        groupsDl.replaceChildren(...driveGroups.map((n) => h('option', { value: n })));
+        renderRanges();
+      } catch (e) { /* без підказок — не біда */ }
     }
 
     const newRange = () => ({ _id: uid(), from: null, to: null, type: '', group: '' });
     const addRangeBtn = h('button', { class: 'btn btn-outline', type: 'button' }, t('ranges.add'));
-    const saveRangesBtn = h('button', { class: 'btn btn-outline', type: 'button' }, t('ranges.save'));
-    const cancelRangesBtn = h('button', { class: 'btn btn-outline-danger', type: 'button' }, t('common.cancel'));
+    const saveRangesBtn = h('button', { class: 'btn btn-primary', type: 'button' }, t('ranges.save'));
+    const cancelRangesBtn = h('button', { class: 'btn btn-ghost', type: 'button' }, t('common.cancel'));
     // ---------- діапазони з папки на комп'ютері ----------
     // Адміністратор перетягує папку свята з Провідника: групи → підпапки «Репортаж», «Фон», «Портрет».
     // Сайт читає лише назви файлів і сам складає діапазони; фото нікуди не завантажуються.
@@ -349,11 +385,13 @@ export function openBlankModal({ album = null, prices = {} } = {}) {
       applyScan(paths);
     });
 
+    // обидва підекрани однакові: угорі «Скасувати» (сіра) і «Зберегти», «Додати» — під списком
     rangesScreen.append(
-      h('div', { class: 'bm-ranges-top' }, addRangeBtn, h('div', { class: 'bm-ranges-actions' }, saveRangesBtn, cancelRangesBtn)),
+      h('div', { class: 'bm-ranges-top' }, h('div', { class: 'bm-ranges-actions' }, cancelRangesBtn, saveRangesBtn)),
       scanZone,
       h('p', { class: 'bm-hint' }, t('ranges.hint')),
-      rangesErr, rangesList);
+      rangesErr, rangesList, groupsDl,
+      h('div', { class: 'bm-gdl-foot' }, addRangeBtn));
 
     // ---------- екран «Окремі дати для груп» ----------
     // Групи беремо з папки Google Drive бланка; порожня дата — група приймає до загальної дати бланка.
@@ -361,8 +399,8 @@ export function openBlankModal({ album = null, prices = {} } = {}) {
     const gdlStatus = h('div', { class: 'bm-gdl-status', role: 'status', 'aria-live': 'polite', hidden: true });
     const gdlErr = h('div', { class: 'field-error bm-err', hidden: true, role: 'alert' });
     const gdlHint = h('p', { class: 'bm-hint' });
-    const gdlSave = h('button', { class: 'btn btn-outline', type: 'button' }, t('ranges.save'));
-    const gdlCancel = h('button', { class: 'btn btn-outline-danger', type: 'button' }, t('common.cancel'));
+    const gdlSave = h('button', { class: 'btn btn-primary', type: 'button' }, t('ranges.save'));
+    const gdlCancel = h('button', { class: 'btn btn-ghost', type: 'button' }, t('common.cancel'));
     const gdlAdd = h('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, icon('plus', 16), h('span', null, t('gdl.addManual')));
     const gdlNotify = h('input', { type: 'checkbox', id: 'bm-gdl-notify', checked: state.notifyGroups });
     const gdlNotifyRow = editing ? h('label', { class: 'check bm-notify' }, gdlNotify, h('span', null, t('gdl.notify'))) : null;
@@ -457,7 +495,7 @@ export function openBlankModal({ album = null, prices = {} } = {}) {
     groupsBtn.addEventListener('click', openGroups);
 
     groupsScreen.append(
-      h('div', { class: 'bm-ranges-top' }, h('div', { class: 'bm-ranges-actions' }, gdlSave, gdlCancel)),
+      h('div', { class: 'bm-ranges-top' }, h('div', { class: 'bm-ranges-actions' }, gdlCancel, gdlSave)),
       gdlHint, gdlStatus, gdlErr,
       h('div', { class: 'bm-gdl-head' }, h('span', null, t('ranges.group')), h('span', null, t('gdl.date'))),
       gdlList,
@@ -484,12 +522,19 @@ export function openBlankModal({ album = null, prices = {} } = {}) {
       scanReport.hidden = true;
       renderRanges();
       showScreen('ranges');
+      loadDriveGroups();
     });
     addRangeBtn.addEventListener('click', () => { state.ranges.push(newRange()); renderRanges(); });
-    saveRangesBtn.addEventListener('click', () => {
+    saveRangesBtn.addEventListener('click', async () => {
       const err = validateTypeRanges(state.ranges);
       if (err) { showError(rangesErr, rangeErrorText(err)); return; }
       rangesErr.hidden = true;
+      // діапазони РІЗНИХ груп перетинаються — швидше за все, помилка в номерах; перепитуємо
+      const cross = crossOverlaps(state.ranges);
+      if (cross.length && !(await confirmDialog({
+        title: t('ranges.crossTitle'), text: t('ranges.crossText', { list: cross.slice(0, 3).join('; ') }),
+        confirmText: t('ranges.crossOk'), danger: true
+      }))) return;
       state.ranges = state.ranges.filter((r) => r.from !== null || r.to !== null || r.type);
       paintRangesBtn();
       showScreen('main');
@@ -538,11 +583,12 @@ export function openBlankModal({ album = null, prices = {} } = {}) {
           title, kindergarten: state.kindergarten, deadline: deadlineInput.value || '',
           driveFolderId: folder, types: state.types, sizes: state.sizes, formats: state.formats,
           discountEnabled: discountInput.checked,
+          draft: draftRow ? draftInput.checked : !!(album && album.draft),
           groupDeadlines: state.groupDeadlines,
           typeRanges: state.ranges.filter((r) => r.from !== null && r.to !== null && r.type).map((r) => ({ from: r.from, to: r.to, type: r.type, group: r.group || '' }))
         };
         const r = await api('saveAlbum', {
-          album: payload, notify: !editing && notifyInput.checked,
+          album: payload, notify: !editing && notifyInput.checked && !payload.draft,
           notifyGroups: editing && state.notifyGroups && state.groupDeadlines.length > 0
         }, { retries: 0 });
         if (r.notified) toast(t('blank.notified', { n: r.notified }), 'success');

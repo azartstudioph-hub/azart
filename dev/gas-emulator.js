@@ -25,7 +25,16 @@ function fmtDate(date, tz, pattern) {
     timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', second: '2-digit'
   }).formatToParts(date).forEach((p) => { parts[p.type] = p.value; });
-  const map = { yyyy: parts.year, MM: parts.month, dd: parts.day, HH: parts.hour, mm: parts.minute, ss: parts.second };
+  // u — день тижня (1 = понеділок), Z — зсув часового поясу (+0200)
+  const wd = new Intl.DateTimeFormat('en-GB', { timeZone: tz, weekday: 'short' }).format(date);
+  const u = String(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(wd) + 1);
+  let Z = '+0000';
+  if (tz !== 'UTC') {
+    const off = (new Intl.DateTimeFormat('en-GB', { timeZone: tz, timeZoneName: 'longOffset' }).formatToParts(date).find((x) => x.type === 'timeZoneName') || {}).value || 'GMT';
+    const m = /GMT([+-])(\d{2}):?(\d{2})/.exec(off);
+    Z = m ? m[1] + m[2] + m[3] : '+0000';
+  }
+  const map = { yyyy: parts.year, MM: parts.month, dd: parts.day, HH: parts.hour, mm: parts.minute, ss: parts.second, u, Z };
   let out = '';
   for (let i = 0; i < pattern.length;) {
     if (pattern[i] === "'") {

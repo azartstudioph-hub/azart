@@ -20,7 +20,8 @@ const intent = wanted === 'view' ? 'view' : wanted === 'admin' ? 'admin' : 'crea
 const admin = intent === 'admin' && isAdminLoggedIn();
 
 const app = $('#app');
-const head = h('header', { class: 'page-head groups-head' }, h('h1', { class: 'page-title' }, '…'), h('p', { class: 'page-sub' }, t('groups.pick')));
+// адміністратору — просто «Групи», батькам — «Оберіть свою групу»
+const head = h('header', { class: 'page-head groups-head' }, h('h1', { class: 'page-title' }, '…'), h('p', { class: 'page-sub' }, t(intent === 'admin' ? 'groups.pickAdmin' : 'groups.pick')));
 const toolbar = h('div', { class: 'groups-tools' });
 const box = h('div', { class: 'groups-box' });
 const backHref = intent === 'admin' ? 'admin.html' : 'orders.html';

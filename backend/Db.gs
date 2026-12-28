@@ -61,6 +61,7 @@ function createSheet_(name) {
   var names = schema.map(function (c) { return c[0]; });
   // Новий аркуш має 26 колонок, а кожна клітинка, навіть порожня, рахується в ліміт файлу
   if (sh.getMaxColumns() > names.length) sh.deleteColumns(names.length + 1, sh.getMaxColumns() - names.length);
+  else if (sh.getMaxColumns() < names.length) sh.insertColumnsAfter(sh.getMaxColumns(), names.length - sh.getMaxColumns());
   sh.getRange(1, 1, 1, names.length).setValues([names]).setFontWeight('bold');
   sh.setFrozenRows(1);
   // Текстовий формат для всіх рядків, що вже існують в аркуші (далі - при додаванні).

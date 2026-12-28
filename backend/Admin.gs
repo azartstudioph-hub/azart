@@ -18,17 +18,68 @@ function apiAdminOverview_(req) {
   var orders = readAll_(SHEETS.ORDERS);
   orders.forEach(function (o) { counts[o.albumId] = (counts[o.albumId] || 0) + 1; });
   var lastDay = lastOrderDays_(orders);
+  var users = allUsers_();
   var albums = sortByCreatedDesc_(loadAlbums_()).map(function (a) {
     var p = albumPublic_(a);
     p.orderCount = counts[a.id] || 0;
     var r = archiveReady_(a, lastDay[a.id]);
     p.archivable = r.ok;
     p.idleDays = r.idle;
+    p.stats = albumStats_(a, orders, users);
     return p;
   });
   var db = null;
   try { db = dbUsage_(); } catch (e) { console.error('dbUsage_: ' + (e && e.message)); }
-  return { albums: albums, totals: { albums: albums.length, orders: orders.length }, db: db };
+  return {
+    albums: albums, totals: { albums: albums.length, orders: orders.length }, db: db,
+    warnings: adminWarnings_(), reports: reportsUnseen_()
+  };
+}
+
+/**
+ * Статистика бланка для картки в адмінці: сума, оплачено карткою, зібрано готівкою, ще зібрати / повернути,
+ * видано, і скільки батьків садочка з акаунтом ще не замовили.
+ */
+function albumStats_(a, orders, users) {
+  var st = { sum: 0, card: 0, cash: 0, toCollect: 0, toRefund: 0, issued: 0, count: 0, waiting: 0, parents: 0 };
+  orders.forEach(function (o) {
+    if (o.albumId !== a.id) return;
+    st.count++;
+    st.sum += Number(o.totalPrice) || 0;
+    st.card += paidSum_(o);
+    if (o.cashAt) st.cash += Number(o.cashAmount) || 0;
+    var left = settleOf_(o);
+    if (left > 0) st.toCollect += left; else if (left < 0) st.toRefund += -left;
+    if (o.issuedAt) st.issued++;
+  });
+  if (isOpen_(a) || orders.some(function (o) { return o.albumId === a.id; })) {
+    var ordered = orderedIn_(a.id, orders);
+    users.forEach(function (u) {
+      if (u.status === 'blocked') return;
+      var kids = userKids_(u).filter(function (k) { return k.kindergarten === a.kindergarten; });
+      if (!kids.length) return;
+      st.parents++;
+      if (!kids.some(function (k) { return ordered(u, Number(k.groupName) || 0); })) st.waiting++;
+    });
+  }
+  ['sum', 'card', 'cash', 'toCollect', 'toRefund'].forEach(function (k) { st[k] = money2_(st[k]); });
+  return st;
+}
+
+/** Попередження в адмінці: оплату карткою ввімкнено, а дані ФОП для оферти не заповнені тощо. */
+function adminWarnings_() {
+  var out = [];
+  var st = getSettings_();
+  if (cardMode_() !== 'off') {
+    var miss = ['fopName', 'fopTaxId', 'fopAddress', 'fopEmail'].filter(function (k) { return !String(st[k] || '').trim(); });
+    if (miss.length) out.push({ code: 'FOP_MISSING', fields: miss });
+    if (!liqpayServerUrl_()) out.push({ code: 'LIQPAY_URL' });
+  }
+  var errors = 0;
+  var since = iso_(new Date(Date.now() - 2 * 86400000));
+  try { readAll_(SHEETS.EVENTS).forEach(function (e) { if (e.level === 'error' && e.at >= since) errors++; }); } catch (e) { /* не критично */ }
+  if (errors) out.push({ code: 'RECENT_ERRORS', count: errors });
+  return out;
 }
 
 // ---------------------------------------------------------------
@@ -73,12 +124,28 @@ function validateAlbum_(a) {
     if (types.indexOf(r.type) < 0) return;
     ranges.push({ from: from, to: to, type: r.type, group: cleanGroupName_(str_(r.group, L.maxGroupName)) });
   });
+  // діапазони однієї групи не можуть перетинатися (одне фото — один тип)
+  var byGroup = {};
+  ranges.forEach(function (r) {
+    var k = groupKey_(r.group).replace(/[^0-9a-zа-яіїєґ]/g, '');
+    (byGroup[k] = byGroup[k] || []).push(r);
+  });
+  Object.keys(byGroup).forEach(function (k) {
+    var list = byGroup[k].slice().sort(function (a, b) { return a.from - b.from; });
+    for (var i = 0; i < list.length - 1; i++) {
+      if (list[i].to >= list[i + 1].from) {
+        fail_('BAD_REQUEST', 'Діапазони перетинаються' + (list[i].group ? ' у групі «' + list[i].group + '»' : '') + ': ' +
+          list[i].from + '–' + list[i].to + ' і ' + list[i + 1].from + '–' + list[i + 1].to);
+      }
+    }
+  });
 
   return {
     title: title, kindergarten: kindergarten, deadline: deadline, driveFolderId: folder,
     types: types, sizes: sizes, formats: formats, typeRanges: ranges,
     groupDeadlines: groupDeadlines,
-    discountEnabled: !!a.discountEnabled
+    discountEnabled: !!a.discountEnabled,
+    draft: a.draft === true
   };
 }
 
@@ -115,8 +182,8 @@ function apiSaveAlbum_(req) {
     created = albumFromRow_(obj);
     return { album: albumPublic_(created) };
   });
-  // новий бланк — сповістити батьків цього садочка (галочка в адмінці)
-  if (created && req.notify === true) {
+  // новий бланк — сповістити батьків цього садочка (галочка в адмінці); чернетку — лише після публікації
+  if (created && req.notify === true && !created.draft) {
     try { out.notified = notifyNewAlbum_(created); } catch (e) { console.error('Сповіщення про бланк: ' + (e && e.message)); out.notified = 0; }
     if (!notifyTypeOn_('blank')) out.notifyDisabled = true;      // вимкнено в «Сповіщення → Типи»
   }
@@ -124,6 +191,26 @@ function apiSaveAlbum_(req) {
   if (updated && req.notifyGroups === true) {
     try { out.groupNotified = notifyGroupDeadlines_(updated, groupsBefore); }
     catch (e) { console.error('Сповіщення про дати груп: ' + (e && e.message)); out.groupNotified = 0; }
+    if (!notifyTypeOn_('blank')) out.notifyDisabled = true;
+  }
+  return out;
+}
+
+/** Опублікувати чернетку бланка: { id, notify } — батьки бачать бланк, за бажанням — сповіщення. */
+function apiPublishAlbum_(req) {
+  var id = String(req.id || '');
+  var album = withLock_(function () {
+    var row = null;
+    readAll_(SHEETS.ALBUMS).forEach(function (r) { if (r.id === id) row = r; });
+    if (!row) fail_('NOT_FOUND', 'Бланк не знайдено');
+    row.draft = false;
+    row.updatedAt = iso_();
+    writeRow_(SHEETS.ALBUMS, row);
+    return albumFromRow_(row);
+  });
+  var out = { album: albumPublic_(album) };
+  if (req.notify === true) {
+    try { out.notified = notifyNewAlbum_(album); } catch (e) { logEvent_('error', 'notify', 'Сповіщення про бланк не надіслано', String((e && e.message) || e), id); out.notified = 0; }
     if (!notifyTypeOn_('blank')) out.notifyDisabled = true;
   }
   return out;
@@ -597,4 +684,198 @@ function apiAdminEvents_(req) {
       return { id: e.id, at: e.at, level: e.level, kind: e.kind, title: e.title, details: e.details, ref: e.ref };
     })
   };
+}
+
+// ---------------------------------------------------------------
+// Видача: «Отримано готівку» і «Видано»
+// ---------------------------------------------------------------
+
+/**
+ * { id, cash: true|false, issued: true|false } — відмітки під час видачі фото.
+ * cash: true — записує, скільки саме отримано (або повернуто — від'ємна сума), за станом на цю мить.
+ */
+function apiAdminOrderMark_(req) {
+  var id = String(req.id || '');
+  return withLock_(function () {
+    var o = findOrderRow_(id);
+    var archived = false;
+    if (!o) {
+      // бланк в архіві — відмітка йде туди
+      var done = null;
+      archiveUpdateOrder_(id, function (x) { applyMark_(x, req); done = x; return true; });
+      if (!done) fail_('NOT_FOUND', 'Замовлення не знайдено');
+      o = done; archived = true;
+    } else {
+      applyMark_(o, req);
+      writeRow_(SHEETS.ORDERS, o);
+    }
+    var s = withPaid_({ id: o.id }, o);
+    s.archived = archived;
+    return { order: s };
+  });
+}
+
+function applyMark_(o, req) {
+  if (typeof req.cash === 'boolean') {
+    if (req.cash) {
+      if (!o.cashAt) { o.cashAmount = settleOf_(o); o.cashAt = iso_(); }
+    } else { o.cashAt = ''; o.cashAmount = 0; }
+  }
+  if (typeof req.issued === 'boolean') o.issuedAt = req.issued ? (o.issuedAt || iso_()) : '';
+}
+
+// ---------------------------------------------------------------
+// Нагадати тим, хто ще не замовив (одна кнопка для групи)
+// ---------------------------------------------------------------
+
+/** { albumId, groupName, dryRun } → { count, sent } — батьки групи з акаунтом, які ще не замовили. */
+function apiAdminRemindGroup_(req) {
+  var album = findAlbum_(req.albumId);
+  if (!album) fail_('NOT_FOUND', 'Бланк не знайдено');
+  var gname = cleanGroupName_(str_(req.groupName, AZART.LIMITS.maxGroupName));
+  var n = groupNo_(gname);
+  var ordered = orderedIn_(album.id, readAll_(SHEETS.ORDERS));
+  var to = allUsers_().filter(function (u) {
+    if (u.status === 'blocked') return false;
+    var kids = userKids_(u).filter(function (k) { return k.kindergarten === album.kindergarten && (!n || String(k.groupName) === String(n)); });
+    return kids.length && !kids.every(function (k) { return ordered(u, Number(k.groupName) || 0); });
+  });
+  if (req.dryRun) return { count: to.length };
+  if (!rateLimit_('remind:' + album.id + ':' + n, 3, 3600)) fail_('TOO_MANY', 'Нагадування цій групі вже надсилали щойно. Спробуйте пізніше.');
+  var d = groupDeadline_(album, gname);
+  var body = '«' + album.title + '»' + (d ? ' — замовлення приймаються до ' + dateUk_(d) + '.' : '.') + ' Оберіть фото, поки триває прийом.';
+  var sent = notifyUsers_(to, {
+    type: 'deadline', title: 'Нагадування: оберіть фото', body: body,
+    link: 'orders.html', key: 'rem:' + album.id + ':' + n + ':' + todayKyiv_()
+  }, { force: true, inline: to.length <= NOTIFY.INLINE_MAX });
+  return { count: to.length, sent: sent };
+}
+
+// ---------------------------------------------------------------
+// Звіти в адмінці: за період, автоматично — з налаштованою частотою
+// ---------------------------------------------------------------
+
+var REPORT_ = { EVERY: ['off', 'daily', 'weekly', 'monthly'], DAYS: ['1', '7', '30'], KEEP: 60 };
+
+/** Звіт за період [from, to] (YYYY-MM-DD, включно, за Києвом). */
+function buildReport_(from, to) {
+  var fromIso = kyivStartIso_(from), toIso = kyivStartIso_(addDaysYmd_(to, 1));
+  var inRange = function (iso) { return !!iso && iso >= fromIso && iso < toIso; };
+  var albums = {};
+  loadAlbums_().forEach(function (a) { albums[a.id] = a; });
+  var r = {
+    from: from, to: to,
+    orders: { count: 0, sum: 0, edited: 0 }, card: { count: 0, sum: 0 }, cash: { count: 0, sum: 0, refunds: 0 },
+    issued: 0, users: 0, byAlbum: [], events: { error: 0, warn: 0, list: [] }
+  };
+  var by = {};
+  readAll_(SHEETS.ORDERS).forEach(function (o) {
+    if (inRange(o.createdAt)) {
+      r.orders.count++; r.orders.sum += Number(o.totalPrice) || 0;
+      var a = albums[o.albumId];
+      var k = o.albumId;
+      if (!by[k]) by[k] = { title: a ? a.title : '—', kindergarten: a ? a.kindergarten : '', count: 0, sum: 0 };
+      by[k].count++; by[k].sum += Number(o.totalPrice) || 0;
+    }
+    if (inRange(o.editedAt)) r.orders.edited++;
+    (Array.isArray(o.payAttempts) ? o.payAttempts : []).forEach(function (t) {
+      if (t && t.done && inRange(t.paidAt)) { r.card.count++; r.card.sum += Number(t.amount) || 0; }
+    });
+    if (!(Array.isArray(o.payAttempts) && o.payAttempts.length) && o.payStatus === 'paid' && inRange(o.paidAt)) { r.card.count++; r.card.sum += paidSum_(o); }
+    if (inRange(o.cashAt)) {
+      var c = Number(o.cashAmount) || 0;
+      if (c >= 0) { r.cash.count++; r.cash.sum += c; } else r.cash.refunds += -c;
+    }
+    if (inRange(o.issuedAt)) r.issued++;
+  });
+  allUsers_().forEach(function (u) { if (inRange(u.createdAt)) r.users++; });
+  readAll_(SHEETS.EVENTS).forEach(function (e) {
+    if (!inRange(e.at) || e.kind === 'alert') return;
+    if (e.level === 'error') r.events.error++; else if (e.level === 'warn') r.events.warn++;
+    if (e.level !== 'info') r.events.list.push({ at: e.at, level: e.level, kind: e.kind, title: e.title, ref: e.ref });
+  });
+  r.events.list.sort(function (a, b) { return a.at < b.at ? 1 : -1; });
+  r.events.list = r.events.list.slice(0, 50);
+  r.byAlbum = Object.keys(by).map(function (k) { by[k].sum = money2_(by[k].sum); return by[k]; }).sort(function (a, b) { return b.sum - a.sum; });
+  r.orders.sum = money2_(r.orders.sum); r.card.sum = money2_(r.card.sum); r.cash.sum = money2_(r.cash.sum); r.cash.refunds = money2_(r.cash.refunds);
+  return r;
+}
+
+/** Початок дня за Києвом як ISO UTC (для порівняння з мітками часу в таблиці). */
+function kyivStartIso_(ymd) {
+  var noon = new Date(Date.UTC(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10), 12));
+  var off = Utilities.formatDate(noon, AZART.TZ, 'Z');                 // +0200 / +0300
+  var sign = off.charAt(0) === '-' ? -1 : 1;
+  var mins = sign * (Number(off.slice(1, 3)) * 60 + Number(off.slice(3, 5)));
+  return iso_(new Date(Date.UTC(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10)) - mins * 60000));
+}
+
+function reportSettings_() {
+  var st = getSettings_();
+  return {
+    every: REPORT_.EVERY.indexOf(st.reportEvery) >= 0 ? st.reportEvery : 'weekly',
+    days: REPORT_.DAYS.indexOf(String(st.reportDays)) >= 0 ? String(st.reportDays) : '7'
+  };
+}
+
+/** Непереглянуті звіти — для позначки на кнопці «Звіти». */
+function reportsUnseen_() {
+  try { return readAll_(SHEETS.REPORTS).filter(function (r) { return !r.seenAt; }).length; } catch (e) { return 0; }
+}
+
+/** Щоденний запуск: якщо настав час — новий звіт за налаштований період. */
+function reportsDue_() {
+  var cfg = reportSettings_();
+  if (cfg.every === 'off') return 'вимкнено';
+  var today = todayKyiv_();
+  var dow = Number(Utilities.formatDate(new Date(), AZART.TZ, 'u'));   // 1 — понеділок
+  if (cfg.every === 'weekly' && dow !== 1) return '';
+  if (cfg.every === 'monthly' && today.slice(8, 10) !== '01') return '';
+  var rows = readAll_(SHEETS.REPORTS);
+  if (rows.some(function (r) { return String(r.at).slice(0, 10) === iso_().slice(0, 10) && r.data && r.data.auto; })) return '';
+  var to = addDaysYmd_(today, -1);
+  var from = addDaysYmd_(to, -(Number(cfg.days) - 1));
+  var data = buildReport_(from, to);
+  data.auto = true;
+  withLock_(function () {
+    appendRows_(SHEETS.REPORTS, [{ id: newId_(), at: iso_(), from: from, to: to, data: data, seenAt: '' }]);
+    // старі звіти прибираємо
+    var all = readAll_(SHEETS.REPORTS);
+    if (all.length > REPORT_.KEEP) {
+      var keep = {};
+      all.sort(function (a, b) { return a.at < b.at ? 1 : -1; }).slice(0, REPORT_.KEEP).forEach(function (r) { keep[r.id] = true; });
+      deleteWhere_(SHEETS.REPORTS, function (r) { return !keep[r.id]; });
+    }
+  });
+  return 'звіт за ' + from + '…' + to;
+}
+
+/** Звіти: { } → { settings, reports: [...] }; { from, to } → { report } за довільний період; позначає переглянутими. */
+function apiAdminReports_(req) {
+  if (req.from || req.to) {
+    var from = String(req.from || ''), to = String(req.to || '');
+    if (!validYmd_(from) || !validYmd_(to) || from > to) fail_('BAD_REQUEST', 'Некоректний період');
+    if (daysBetween_(from, to) > 400) fail_('BAD_REQUEST', 'Період до 400 днів');
+    return { report: buildReport_(from, to) };
+  }
+  var rows = readAll_(SHEETS.REPORTS).sort(function (a, b) { return a.at < b.at ? 1 : -1; });
+  var unseen = rows.filter(function (r) { return !r.seenAt; });
+  if (unseen.length) {
+    withLock_(function () {
+      var now = iso_();
+      updateColumn_(SHEETS.REPORTS, 'seenAt', function (r) { return r.seenAt ? undefined : now; });
+    });
+  }
+  return {
+    settings: reportSettings_(),
+    reports: rows.slice(0, 30).map(function (r) { return { id: r.id, at: r.at, from: r.from, to: r.to, data: r.data, unseen: !r.seenAt }; })
+  };
+}
+
+/** { every, days } — як часто й за який період готувати звіти. */
+function apiAdminSetReports_(req) {
+  var every = String(req.every || ''), days = String(req.days || '');
+  if (REPORT_.EVERY.indexOf(every) < 0 || REPORT_.DAYS.indexOf(days) < 0) fail_('BAD_REQUEST', 'Некоректні налаштування звітів');
+  withLock_(function () { putSetting_('reportEvery', every); putSetting_('reportDays', days); });
+  return { settings: reportSettings_() };
 }

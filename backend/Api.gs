@@ -109,6 +109,11 @@ function routes_() { return {
   adminOverview:    { fn: apiAdminOverview_, admin: true },
   adminLogoutAll:   { fn: apiAdminLogoutAll_, admin: true },
   adminEvents:      { fn: apiAdminEvents_, admin: true },
+  adminOrderMark:   { fn: apiAdminOrderMark_, admin: true },
+  adminRemindGroup: { fn: apiAdminRemindGroup_, admin: true },
+  adminReports:     { fn: apiAdminReports_, admin: true },
+  adminSetReports:  { fn: apiAdminSetReports_, admin: true },
+  publishAlbum:     { fn: apiPublishAlbum_, admin: true },
   clientCard:       { fn: apiClientCard_, admin: true },
   saveAlbum:        { fn: apiSaveAlbum_, admin: true },
   deleteAlbum:      { fn: apiDeleteAlbum_, admin: true },
@@ -429,6 +434,7 @@ function albumFromRow_(r) {
     typeRanges: Array.isArray(r.typeRanges) ? r.typeRanges : [],
     groupDeadlines: cleanGroupDeadlines_(r.groupDeadlines),
     discountEnabled: !!r.discountEnabled,
+    draft: r.draft === true,
     createdAt: r.createdAt || '', updatedAt: r.updatedAt || '',
     __row: r.__row
   };
@@ -455,7 +461,7 @@ function albumPublic_(a) {
     // окремі дати груп (open — чи ця група ще приймає); today — сьогодні за Києвом, щоб сайт рахував так само
     groupDeadlines: (a.groupDeadlines || []).map(function (g) { return { group: g.group, deadline: g.deadline, open: dateOpen_(g.deadline) }; }),
     lastDeadline: lastDeadline_(a), today: todayKyiv_(),
-    isPortrait: isPortraitAlbum_(a), open: isOpen_(a), createdAt: a.createdAt
+    isPortrait: isPortraitAlbum_(a), open: isOpen_(a) && !a.draft, draft: !!a.draft, createdAt: a.createdAt
   };
 }
 
@@ -506,7 +512,23 @@ function withPaid_(summary, o) {
   summary.dueMethod = st.dueMethod;
   summary.payMethod = o.payMethod || '';
   summary.editedAt = o.editedAt || '';
+  // видача: отримано готівку (сума; від'ємна — повернуто різницю) і «видано»
+  summary.cashAt = o.cashAt || '';
+  summary.cashAmount = Number(o.cashAmount) || 0;
+  summary.issuedAt = o.issuedAt || '';
+  summary.settle = settleOf_(o);
   return summary;
+}
+
+/**
+ * Що лишилось розрахувати під час видачі: > 0 — зібрати готівкою, < 0 — повернути клієнту, 0 — розраховано.
+ * Ураховує оплату карткою, доплату/повернення після змін і вже відмічену готівку.
+ */
+function settleOf_(o) {
+  if (o.cashAt) return 0;
+  var st = payState_(o);
+  if (o.payStatus === 'paid') return st.due;           // доплата (> 0) або повернення (< 0)
+  return Number(o.totalPrice) || 0;                    // не оплачено карткою — усе готівкою
 }
 
 /** Чи може клієнт змінити замовлення: поки його група приймає замовлення (адміністратор — завжди). */
@@ -544,14 +566,16 @@ function apiGetPrices_() {
 
 function apiListAlbums_(req) {
   var kg = req.kindergarten ? String(req.kindergarten) : '';
-  var list = loadAlbums_().filter(function (a) { return !kg || a.kindergarten === kg; });
+  var admin = isAdmin_(req.token);
+  // чернетки бачить лише адміністратор
+  var list = loadAlbums_().filter(function (a) { return (!kg || a.kindergarten === kg) && (admin || !a.draft); });
   list = sortByCreatedDesc_(list).map(albumPublic_);
   return { albums: list };
 }
 
 function apiGetAlbum_(req) {
   var a = findAlbum_(req.id);
-  if (!a) fail_('NOT_FOUND', 'Бланк не знайдено');
+  if (!a || (a.draft && !isAdmin_(req.token))) fail_('NOT_FOUND', 'Бланк не знайдено');
   return { album: albumPublic_(a) };
 }
 
@@ -806,7 +830,7 @@ function apiCreateOrder_(req) {
     }
 
     var album = findAlbum_(input.albumId);
-    if (!album || !group) fail_('NOT_FOUND', 'Бланк не знайдено');
+    if (!album || !group || (album.draft && !admin)) fail_('NOT_FOUND', 'Бланк не знайдено');
     // кінцева дата — для групи замовлення (у групи може бути своя)
     if (!admin && !isOpenFor_(album, group.name) && getSettings_().acceptAfterDeadline !== 'yes') {
       fail_('CLOSED', 'Прийом замовлень за цим бланком завершено');
